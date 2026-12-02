@@ -687,7 +687,7 @@ function renderNav() {
   fp.innerHTML = (S.profile.focuses || []).map((f) => `<option value="${esc(f.id)}" ${f.id === activeFocus().id ? "selected" : ""}>${esc(f.label)}</option>`).join("") + `<option value="__suggest">＋ Add a focus from my resume…</option>`;
   fp.closest("label").title = "Your active career focus. It sets your job-search roles, ATS keywords, AI writing context and the example text across the app. Switch it any time.";
 }
-const BUSY_MAP = { interests: ["angles", "voice"], evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], networking: ["referral", "outreach"], cover: ["cover", "humanize", "brief"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
+const BUSY_MAP = { interests: ["angles", "voice"], evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], networking: ["referral", "outreach"], cover: ["cover", "humanize", "brief", "revise"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
 function updateNavBusy() {
   for (const el of $$("[data-busy]")) el.hidden = !(BUSY_MAP[el.dataset.busy] || []).some((k) => S.pending[k]);
 }
@@ -2152,6 +2152,46 @@ function letterText(d, withHeader = false) {
   return [...head, d.greeting, "", d.body, "", d.signoff].join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+const REVISE_CHIPS = {
+  "More personal": "Make it feel more personal: a concrete moment or detail only I would write, and cut anything any applicant could have said.",
+  "Less formal": "Make it less formal and more like how I actually talk.",
+  "Warmer": "Make the tone warmer and more human.",
+  "More confident": "Make it more confident; cut hedging and apologetic phrasing.",
+  "Stronger opening": "Rewrite the opening so it starts with something specific, not 'I'm applying' or a compliment.",
+  "More proof": "Replace claims with concrete proof from my resume: what I made, for whom, and what happened.",
+  "Shorter": "Cut it by about a quarter without losing the best parts.",
+  "Sound less like AI": "Remove anything that reads as AI-written or stock; vary the rhythm; use plainer words.",
+};
+function revisePanel(d) {
+  const rv = S.ui.rev ||= { note: "", facts: "", chips: [], answers: {} };
+  return `<hr><h4>Ask for a revision</h4>
+    <p class="small muted">Say what's wrong, and give it true details to make the letter yours. Everything you didn't criticize stays as it is.</p>
+    <div class="chips" id="revChips" role="group" aria-label="Quick critiques">${Object.keys(REVISE_CHIPS).map((c) => `<button type="button" class="chip ${rv.chips.includes(c) ? "good" : ""}" data-rc="${esc(c)}" aria-pressed="${rv.chips.includes(c)}">${esc(c)}</button>`).join("")}</div>
+    <div class="field" style="margin-top:10px"><label>What should change?<span class="hint block">Be blunt. "The second paragraph is bland." "I'd never say 'thrilled'." "Open with the logo reveal story."</span></label><textarea id="revNote" style="min-height:70px">${esc(rv.note)}</textarea></div>
+    <div class="field"><label>Details to work in<span class="hint block">True things only: a project, a person, a moment, why this company matters to you, something that happened.</span></label><textarea id="revFacts" style="min-height:70px">${esc(rv.facts)}</textarea></div>
+    <div class="row"><button class="btn primary" id="revRun"><span class="ai-dot"></span>Revise letter</button>
+      ${d.history?.length ? `<button class="btn small ghost" id="revUndo">Undo last revision</button>` : ""}</div>
+    ${slotHTML("revise")}
+    ${d.history?.length ? `<details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">Earlier versions (${d.history.length})</summary><ul class="list">${d.history.map((h, i) => `<li class="row" style="flex-wrap:nowrap"><span class="grow small"><b>${esc(h.note || "Earlier version")}</b> · ${esc(new Date(h.at).toLocaleTimeString(undefined, { timeStyle: "short" }))}<br><span class="muted">${esc(String(h.body).slice(0, 110))}…</span></span><button class="btn small ghost" data-restore="${i}">Restore</button></li>`).join("")}</ul></details>` : ""}`;
+}
+
+slots.revise = {
+  render: (r) => {
+    const d = r.data;
+    const rv = S.ui.rev || {};
+    return `<div class="notice good small" style="margin-top:10px"><div class="grow"><b>Revised.</b><ul class="plain">${(d.changes || []).map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div></div>
+      ${d.questionsForYou?.length ? `<h4 style="margin-top:12px">Questions that would make it more personal <span class="hint">answer any; they go into your next revision</span></h4>
+        ${d.questionsForYou.map((q, i) => `<div class="field"><label>${esc(q)}</label><textarea data-rq="${i}" style="min-height:52px">${esc(rv.answers?.[q] || "")}</textarea></div>`).join("")}` : ""}`;
+  },
+  bind: (el, r) => {
+    el.addEventListener("input", (e) => {
+      const i = e.target.dataset.rq;
+      if (i == null) return;
+      (S.ui.rev.answers ||= {})[r.data.questionsForYou[i]] = e.target.value;
+    });
+  },
+};
+
 slots.cover = {
   empty: () => `<div class="card empty">Your letter will appear here, fully editable.</div>`,
   render: (r) => {
@@ -2165,6 +2205,7 @@ slots.cover = {
       <div class="row"><button class="btn" id="clHuman"><span class="ai-dot"></span>Make it sound more like me</button><span class="grow"></span>
         <button class="btn small" id="clCopy">Copy</button><button class="btn small" id="clDocx">DOCX</button><button class="btn small" id="clTxt">TXT</button><button class="btn small" id="clPrint">Print / PDF</button><button class="btn small primary" id="clSave">${S.ui.coverDocId ? "Update saved" : "Save"}</button></div>
       ${slotHTML("humanize")}
+      ${revisePanel(d)}
       <hr><h4>Check it</h4><p class="small muted" id="clTellsMsg">${tells.length ? `Generic or AI-sounding: <b>${esc(tells.join(", "))}</b>. Rewrite those in your own words.` : "No stock phrases found."} Bracketed bits are placeholders to fill in.</p>
       <div class="out-block" id="clPreview">${highlightTells(d.body)}</div>
       ${d.companyFacts?.length ? `<h4 style="margin-top:12px">Company facts used <span class="hint">verify these before sending</span></h4>${list(d.companyFacts)}` : ""}
@@ -2196,6 +2237,38 @@ slots.cover = {
       S.ui.coverDocId = doc.id;
       const t = S.tracker.items.find((x) => x.company && x.company === S.ui.job.company && !x.coverId);
       if (t) { t.coverId = doc.id; save("tracker"); }
+    });
+    const rv = S.ui.rev ||= { note: "", facts: "", chips: [], answers: {} };
+    const syncDoc = () => { const ex = S.documents.items.find((z) => z.id === S.ui.coverDocId); if (ex) { ex.data = clone(d); ex.editedAt = new Date().toISOString(); save("documents"); } };
+    const snapshot = (note) => ({ subject: d.subject, greeting: d.greeting, body: d.body, signoff: d.signoff, note, at: new Date().toISOString() });
+    const setLetter = (v) => { Object.assign(d, { subject: v.subject, greeting: v.greeting, body: v.body, signoff: v.signoff }); };
+    el.addEventListener("input", (e) => { if (e.target.id === "revNote") rv.note = e.target.value; if (e.target.id === "revFacts") rv.facts = e.target.value; });
+    el.addEventListener("click", (e) => {
+      const c = e.target.closest("[data-rc]");
+      if (c) { const k = c.dataset.rc; rv.chips = rv.chips.includes(k) ? rv.chips.filter((x) => x !== k) : [...rv.chips, k]; c.classList.toggle("good", rv.chips.includes(k)); c.setAttribute("aria-pressed", String(rv.chips.includes(k))); }
+      const rs = e.target.closest("[data-restore]");
+      if (rs) { const h = d.history[+rs.dataset.restore]; (d.history ||= []).push(snapshot("Before restoring")); setLetter(h); syncDoc(); refreshSlot("cover"); }
+      if (e.target.closest("#revUndo")) { const h = d.history.pop(); setLetter(h); syncDoc(); delete S.results.revise; refreshSlot("cover"); }
+    });
+    $("#revRun", el).addEventListener("click", () => {
+      const answered = Object.entries(rv.answers || {}).filter(([, a]) => a?.trim()).map(([q, a]) => `Q: ${q}\nA: ${a.trim()}`);
+      const instructions = [...rv.chips.map((c) => REVISE_CHIPS[c]), rv.note.trim()].filter(Boolean).join("\n");
+      const facts = [rv.facts.trim(), ...answered].filter(Boolean).join("\n\n");
+      if (!instructions && !facts) return toast("Say what should change, pick a quick critique, or add a detail to work in.", "bad");
+      const o = S.ui.coverOpts || {};
+      const brief = S.results.brief?.data && o.research !== false ? { ...S.results.brief.data, hooks: (S.results.brief.data.hooks || []).filter((_, i) => !(S.ui.briefOff || []).includes(i)) } : null;
+      const label = rv.chips.length || rv.note.trim() ? `Revision: ${[...rv.chips, rv.note.trim().slice(0, 40)].filter(Boolean).join(", ")}` : "Revision with new details";
+      runAI("revise", "reviseCover", { letter: { subject: d.subject, greeting: d.greeting, body: d.body, signoff: d.signoff }, instructions, facts, resume: resumeForAI(pickedResume()), job: jobForAI(), options: { ...o, company: brief } }, {
+        label: "Revising your letter…", expect: 45,
+        onDone: (x) => {
+          const n = x.data;
+          (d.history ||= []).push(snapshot(label));
+          Object.assign(d, { subject: n.subject || d.subject, greeting: n.greeting, body: n.body, signoff: n.signoff, personalTouches: n.personalTouches, companyFacts: n.companyFacts, placeholders: n.placeholders });
+          rv.note = ""; rv.facts = ""; rv.chips = []; rv.answers = {};
+          syncDoc();
+          refreshSlot("cover");
+        },
+      });
     });
     $("#clHuman", el).addEventListener("click", () => runAI("humanize", "humanize", { text: d.body, purpose: `cover letter (${S.ui.coverOpts?.format || "letter"})` }, {
       label: "Rewriting in your voice…", expect: 30,

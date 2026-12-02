@@ -40,6 +40,7 @@ won't invent experience. Where a number would help, it leaves a placeholder like
 ## Interests, voice and the Library
 
 - **Interests & Voice** (sidebar): add what you're into, paste your own posts and writing, and let Claude analyze how you write and what you value. The resulting voice guide is editable and is used in every draft. Pick a job and "Find angles" turns your interests into honest resume lines, cover-letter hooks, talking points and unconventional ways to apply. The cover letter page has a "Creative pitch" format and can weave selected interests in.
+- **Cover letter revisions**: on the Cover Letters page, tell Claude exactly what to change (quick critique chips plus your own words) and give it true details to work in. It keeps everything you did not criticize, lists what changed, asks questions that would make the letter more personal (your answers feed the next revision), and keeps every earlier version for undo or restore.
 - **Library** (sidebar): evaluations, tailored resumes, cover letters, interview prep, networking plans, outreach, company checks and interest angles are saved automatically to `data/documents.json`. Search, reopen, download or delete one or many. Nothing is removed unless you delete it.
 
 ## Single-file Windows app
