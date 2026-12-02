@@ -425,7 +425,7 @@ function setWorkingJob(j) {
 }
 
 function resumePickerHTML(label = "Resume version") {
-  if (!S.resumes.items.length) return `<div class="notice info"><div class="grow">No resume yet.</div><a class="btn small" href="#/resumes">Add one</a></div>`;
+  if (!S.resumes.items.length) return `<div class="notice quiet"><div class="grow">No resume yet.</div><a class="btn small" href="#/resumes">Add one</a></div>`;
   const cur = pickedResume()?.id;
   return `<div class="field"><label>${esc(label)}</label><select data-rsel>${S.resumes.items.map((r) => `<option value="${esc(r.id)}" ${r.id === cur ? "selected" : ""}>${esc(r.name)}${r.id === S.resumes.activeId ? " (active)" : ""}</option>`).join("")}</select></div>`;
 }
@@ -537,8 +537,73 @@ function renderNav() {
   $("#sidebar").innerHTML = NAV.map(([g, ids]) => `<div class="nav-group">${g}</div>${ids.map((id) => `<a href="#/${id}" ${id === cur ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>${VIEWS[id].title}${id === "tracker" && due ? `<span class="badge warn">${due}</span>` : ""}${id === "networking" && leadsDue ? `<span class="badge warn">${leadsDue}</span>` : ""}<span class="badge accent" data-busy="${id}" hidden>…</span></a>`).join("")}`).join("");
   $("#sidebar").insertAdjacentHTML("beforeend", `<div class="version">v${esc(S.status.version || "")} · ${esc(S.status.build || "")}</div>`);
   updateNavBusy();
-  const fp = $("#focusPill");
-  fp.innerHTML = (S.profile.focuses || []).map((f) => `<option value="${esc(f.id)}" ${f.id === activeFocus().id ? "selected" : ""}>${esc(f.label)}</option>`).join("");
+  drawFocusMenu();
+}
+
+// ----- Job focus menu (top bar): switch fields, or add a related one -----
+const RELATED_FIELDS = [
+  { label: "Video editing & post-production", roles: ["Video Editor", "Post-Production Editor", "Colorist", "Motion Editor"], keywords: ["Premiere Pro", "DaVinci Resolve", "After Effects", "Final Cut Pro", "color grading"] },
+  { label: "3D & CGI", roles: ["3D Artist", "3D Generalist", "CG Artist", "Lighting Artist"], keywords: ["Cinema 4D", "Blender", "Octane", "Redshift", "Houdini", "Maya"] },
+  { label: "Graphic & brand design", roles: ["Graphic Designer", "Brand Designer", "Visual Designer", "Marketing Designer"], keywords: ["Illustrator", "Photoshop", "InDesign", "Figma", "brand identity", "typography"] },
+  { label: "UI / product design", roles: ["Product Designer", "UI Designer", "UX Designer", "Interaction Designer", "Motion Designer (product)"], keywords: ["Figma", "Rive", "Lottie", "Protopie", "prototyping", "design systems"] },
+  { label: "Illustration & character animation", roles: ["2D Animator", "Character Animator", "Illustrator", "Storyboard Artist"], keywords: ["Toon Boom", "Procreate", "Photoshop", "storyboarding", "character animation", "rigging"] },
+  { label: "VFX & compositing", roles: ["VFX Artist", "Compositor", "Roto Artist", "Technical Artist"], keywords: ["Nuke", "Houdini", "After Effects", "compositing", "rotoscoping"] },
+  { label: "Game art & technical art", roles: ["Game Artist", "Technical Artist", "Environment Artist", "Animator (games)"], keywords: ["Unreal Engine", "Unity", "Blender", "Substance", "Maya"] },
+  { label: "Social media & content", roles: ["Social Media Manager", "Content Creator", "Social Media Marketing Specialist", "Community Manager"], keywords: ["social media marketing", "content strategy", "Canva", "CapCut", "Hootsuite", "short-form video"] },
+  { label: "Digital & content marketing", roles: ["Digital Marketing Specialist", "Content Marketing Manager", "Marketing Coordinator", "Brand Marketing"], keywords: ["content marketing", "SEO", "email marketing", "Google Analytics", "campaigns"] },
+  { label: "Art & creative direction", roles: ["Art Director", "Creative Director", "Design Lead", "Associate Creative Director"], keywords: ["art direction", "creative direction", "brand strategy", "pitching", "team leadership"] },
+];
+
+function drawFocusMenu() {
+  const act = activeFocus();
+  const label = $("#focusLabel");
+  if (label) label.textContent = act.label || "Job focus";
+  const menu = $("#focusMenu");
+  if (!menu) return;
+  menu.innerHTML = `<div class="menu-head">Job focus <span>drives your job search and fit scores</span></div>
+    ${(S.profile.focuses || []).map((f) => `<button type="button" role="menuitemradio" aria-checked="${f.id === act.id}" class="menu-item ${f.id === act.id ? "on" : ""}" data-focus="${esc(f.id)}"><span class="tick" aria-hidden="true"></span>${esc(f.label)}</button>`).join("")}
+    <div class="menu-sep"></div>
+    <button type="button" role="menuitem" class="menu-item" data-focus-add><span class="plus" aria-hidden="true">+</span>Add a related field…</button>
+    <button type="button" role="menuitem" class="menu-item" data-focus-edit><span class="plus" aria-hidden="true">✎</span>Edit job focuses</button>`;
+}
+function setFocusMenu(open) {
+  const m = $("#focusMenu"), b = $("#focusBtn");
+  if (!m || !b) return;
+  m.hidden = !open;
+  b.setAttribute("aria-expanded", String(open));
+}
+function switchFocus(id) {
+  S.profile.activeFocusId = id;
+  save("profile");
+  S.ui.searchForm = null;
+  toast(`Focus: ${activeFocus().label}`);
+  rerender();
+}
+function addRelatedFieldDialog() {
+  const have = new Set((S.profile.focuses || []).map((f) => f.label.toLowerCase()));
+  const options = RELATED_FIELDS.filter((r) => !have.has(r.label.toLowerCase()));
+  dialog(`<div class="dlg-body"><h2>Add a related field</h2>
+    <p class="small muted">A job focus is a set of roles and keywords. Switching focus changes what Jobs searches for and how fit scores are calculated. Pick a field close to yours and it's ready to use; you can fine-tune its roles and keywords in Profile.</p>
+    ${options.length ? `<div class="field-list">${options.map((r, i) => `<button type="button" class="field-opt" data-rel="${i}"><b>${esc(r.label)}</b><span class="small muted">${esc(r.roles.slice(0, 3).join(" · "))}</span></button>`).join("")}</div>` : `<p class="muted">You've added all the suggestions. Create your own in Profile.</p>`}
+    </div><div class="dlg-foot"><button type="button" class="btn ghost" data-own>Create my own in Profile</button><span class="grow"></span><button type="button" class="btn" data-close>Cancel</button></div>`, {
+    onOpen: (dlg) => {
+      dlg.addEventListener("click", (e) => {
+        const o = e.target.closest("[data-rel]");
+        if (o) {
+          const r = options[Number(o.dataset.rel)];
+          const f = { id: uid(), label: r.label, roles: [...r.roles], keywords: [...r.keywords], avoidKeywords: [], industries: [], seniority: "" };
+          S.profile.focuses.push(f);
+          S.profile.activeFocusId = f.id;
+          save("profile");
+          S.ui.searchForm = null;
+          dlg.close();
+          toast(`Added and switched to ${r.label}`);
+          rerender();
+        }
+        if (e.target.closest("[data-own]")) { dlg.close(); go("profile"); }
+      });
+    },
+  });
 }
 const BUSY_MAP = { evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], networking: ["referral", "outreach", "leadplan", "netplan", "rankconn", "referrers", "refmsgs"], cover: ["cover", "humanize"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
 function updateNavBusy() {
@@ -1464,7 +1529,7 @@ slots.jobs = {
         <div class="field"><label>Remote</label><select data-f="remote"><option value="">Any</option><option value="remote" ${fl.remote === "remote" ? "selected" : ""}>Remote</option><option value="onsite" ${fl.remote === "onsite" ? "selected" : ""}>On-site / hybrid</option></select></div>
         <div class="field"><label>Source</label><select data-f="source"><option value="">All sources</option>${srcs.map((s) => `<option ${fl.source === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></div>
         <div class="field"><label>Posted within</label><select data-f="within"><option value="0">Any</option>${[1, 3, 7, 14, 30].map((d) => `<option value="${d}" ${+fl.within === d ? "selected" : ""}>${d} day${d > 1 ? "s" : ""}</option>`).join("")}</select></div>
-        <div class="field"><label>Minimum fit: <span id="minFitV">${fl.minFit}</span></label><input type="range" min="0" max="90" step="5" value="${fl.minFit}" data-f="minFit" style="width:100%;accent-color:var(--accent)"></div>
+        <div class="field"><label>Minimum fit: <span id="minFitV">${fl.minFit}</span></label><input type="range" min="0" max="90" step="5" value="${fl.minFit}" data-f="minFit" ></div>
         <div class="field"><label>Sort</label><select data-f="sort"><option value="fit">Best fit</option><option value="new" ${fl.sort === "new" ? "selected" : ""}>Newest</option></select></div>
         <div class="field" style="grid-column:span 2"><label>Filter text</label><input type="search" data-f="text" value="${esc(fl.text)}" placeholder="e.g. Rive, games, NYC"></div>
       </div>
@@ -2741,13 +2806,17 @@ async function boot() {
     $("#menuBtn").setAttribute("aria-expanded", String(open));
   });
   $("#scrim").addEventListener("click", closeMenu);
-  $("#focusPill").addEventListener("change", (e) => {
-    S.profile.activeFocusId = e.target.value;
-    save("profile");
-    S.ui.searchForm = null;
-    toast(`Focus: ${activeFocus().label}`);
-    rerender();
+  $("#focusBtn").addEventListener("click", (e) => { e.stopPropagation(); setFocusMenu($("#focusMenu").hidden); });
+  $("#focusMenu").addEventListener("click", (e) => {
+    const it = e.target.closest(".menu-item");
+    if (!it) return;
+    setFocusMenu(false);
+    if (it.dataset.focus) return it.dataset.focus === activeFocus().id ? undefined : switchFocus(it.dataset.focus);
+    if ("focusAdd" in it.dataset) addRelatedFieldDialog();
+    if ("focusEdit" in it.dataset) go("profile");
   });
+  document.addEventListener("click", (e) => { if (!e.target.closest(".focus-wrap")) setFocusMenu(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { setFocusMenu(false); $("#focusBtn").focus(); } });
   try {
     await loadAll();
   } catch (e) {
