@@ -10,6 +10,7 @@ import { findAiTells, findSkills, norm, AI_TELLS } from "./lib/text.js";
 import { searchJobs, verifyPosting, pruneClosed, assess, SOURCE_INFO, AGENCY_DIRECTORY } from "./lib/jobs.js";
 import { experienceYears } from "./lib/fit.js";
 import { parseUpload, resumeToDocx, coverLetterToDocx, resumeToText } from "./lib/files.js";
+import { analyzeLayout, reconcileLayout, textLines } from "./lib/layout.js";
 import { tasks, aiStatus, requireAi } from "./lib/ai.js";
 import { COMPAT, fieldsFor, providerList } from "./lib/providers.js";
 import { SEARCH_PROVIDERS } from "./lib/search.js";
@@ -203,7 +204,7 @@ export function enforceFormat(original, tailored) {
       report.warnings.push(`Section "${os.heading}" was missing from the tailored version; restored the original.`);
       return structuredClone(os);
     }
-    const s = { ...ts, heading: os.heading, kind: os.kind };
+    const s = { ...ts, heading: os.heading, kind: os.kind, ...(os.layout ? { layout: os.layout } : {}) };
     if (ts.heading !== os.heading) report.restored.push(`Heading "${ts.heading}" renamed back to "${os.heading}".`);
     const oi = os.items || [], ti = ts.items || [];
     if (oi.length === ti.length) {
@@ -303,6 +304,14 @@ route("PUT", /^\/api\/state\/([\w-]+)$/, (req, m, body) => {
 route("POST", /^\/api\/parse$/, async (req, m, body) => {
   if (!body.data) throw fail(400, "Send {name, mime, data} with the file as base64.");
   return parseUpload(body);
+});
+
+// Re-measure formatting and fix an already-structured resume to match it. No AI needed, so it also repairs older resumes.
+route("POST", /^\/api\/relayout$/, (req, m, body) => {
+  if (!body.structured?.sections) throw fail(400, "Send {structured, text, layout?}.");
+  const text = body.text || resumeToText(body.structured);
+  const layout = body.layout?.sections ? body.layout : analyzeLayout(textLines(text));
+  return { structured: reconcileLayout(body.structured, layout), layout, measured: !!body.layout?.sections };
 });
 
 route("POST", /^\/api\/ats$/, (req, m, body) => {

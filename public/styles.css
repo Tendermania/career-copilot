@@ -259,34 +259,43 @@ dialog .dlg-foot { padding: 12px 20px; border-top: 1px solid var(--border); disp
 
 /* ---------- Resume preview ---------- */
 .paper { background: #fff; color: #1a1a1a; border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow); padding: 44px 52px; max-width: 8.5in; margin: 0 auto; font-size: 10.5pt; line-height: 1.38; overflow-wrap: anywhere; }
-@media (max-width: 640px) { .paper { padding: 22px 18px; font-size: 9.5pt; } }
+@media (max-width: 640px) { .paper { padding: 22px 18px; } }
 .rs-name { font-size: 20pt; font-weight: 700; margin: 0; line-height: 1.15; }
-.rs-headline { font-size: 11pt; margin: 2px 0 0; }
-.rs-contact { font-size: 9.5pt; margin: 4px 0 0; color: #333; }
+.rs-headline { font-size: 1.05em; margin: 2px 0 0; }
+.rs-contact { font-size: 1em; margin: 4px 0 0; color: #333; }
 .rs-contact a { color: inherit; text-decoration: none; }
-.rs-section { margin-top: 14px; break-inside: auto; }
-.rs-heading { font-size: 10.5pt; font-weight: 700; margin: 0 0 6px; padding-bottom: 2px; border-bottom: 1px solid #999; letter-spacing: .04em; }
-.rs-item { margin-bottom: 8px; break-inside: avoid; }
+.rs-heading { font-size: 1em; font-weight: 700; margin: 0 0 6px; padding-bottom: 2px; border-bottom: 1px solid #999; letter-spacing: .04em; }
 .rs-line { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .rs-line b { font-weight: 700; }
 .rs-right { white-space: nowrap; }
-.rs-details { margin: 1px 0; }
-.rs-bullets { margin: 3px 0 0; padding: 0; list-style: none; }
-.rs-bullets li { position: relative; padding-left: 1.1em; margin: 1px 0; }
+.rs-details { margin: 0; }
+.rs-dateline { margin: 0; }
+.rs-bullets { margin: 0; padding: 0; list-style: none; }
+.rs-bullets li { position: relative; padding-left: 1.1em; }
 .rs-bullets li::before { content: var(--bullet, "•"); position: absolute; left: 0; }
 .rs-text { white-space: pre-wrap; margin: 0; }
-.tpl-original { font-family: Calibri, Carlito, "Segoe UI", Arial, sans-serif; }
+.rs-inline { margin: 0; }
+.rs-label { margin: 0; }
+.nw { white-space: nowrap; }
+.rs-heading.no-rule { border-bottom: 0; }
+.rs-heading.plain { font-weight: 400; }
+/* Blocks carry their own padding so the page view can measure and paginate them exactly. */
+.paper, .paper-inner, .rs-measure { font-family: var(--ff, Calibri, Carlito, Arial, sans-serif); font-size: var(--fs, 10.5pt); line-height: var(--lh, 1.3); }
+.rb { display: block; box-sizing: border-box; }
+.rb-h .rs-heading { margin: 0; }
+.rs-measure { position: absolute; visibility: hidden; pointer-events: none; left: -9999px; top: 0; color: #1a1a1a; overflow-wrap: anywhere; }
+.paper-inner, .rs-measure { color: #1a1a1a; overflow-wrap: anywhere; }
+.paper-inner .rb-h:first-child { padding-top: 0 !important; }
+.sheets { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 16px; background: var(--surface-2, #eee); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }
+.sheet { position: relative; flex: none; box-sizing: border-box; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.22); overflow: hidden; }
+.sheet-no { position: absolute; bottom: 8px; right: 14px; font: 10px/1 system-ui, sans-serif; color: #999; }
+.page-info { margin: 0 0 8px; }
 .tpl-original header { text-align: center; }
-.tpl-classic { font-family: Georgia, "Times New Roman", serif; }
 .tpl-classic header { text-align: center; }
 .tpl-classic .rs-heading { border-bottom: 1px solid #222; font-variant: small-caps; letter-spacing: .06em; }
-.tpl-modern { font-family: Arial, Helvetica, sans-serif; }
 .tpl-modern .rs-name { color: #2f5d8a; }
-.tpl-modern .rs-heading { color: #2f5d8a; border-bottom: 0; text-transform: none; font-size: 11.5pt; letter-spacing: 0; }
-.tpl-compact { font-family: Arial, Helvetica, sans-serif; font-size: 9.5pt; line-height: 1.28; padding: 32px 40px; }
-.tpl-compact .rs-name { font-size: 16pt; }
-.tpl-compact .rs-section { margin-top: 9px; }
-.tpl-compact .rs-item { margin-bottom: 5px; }
+.tpl-modern .rs-heading { color: #2f5d8a; border-bottom: 0; text-transform: none; font-size: 1.1em; letter-spacing: 0; }
+.paper.tpl-compact { padding: 32px 40px; }
 
 /* ---------- Print: only the chosen document ---------- */
 .print-area { display: none; }

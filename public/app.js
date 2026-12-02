@@ -322,23 +322,86 @@ function linkify(s) {
   return esc(t);
 }
 
-function renderResume(r, template = "original") {
-  if (!r) return "";
+// Per-template look. "original" takes its numbers from what was measured in the uploaded file.
+const TPL_DEFAULTS = {
+  original: { fs: 10.5, lh: 1.25, ff: "Calibri, Carlito, 'Segoe UI', Arial, sans-serif", margin: [54, 54, 54, 54], before: 10, after: 4, gap: 4, nameFs: 18, rule: true },
+  classic: { fs: 10.5, lh: 1.3, ff: "Georgia, 'Times New Roman', serif", margin: [54, 54, 54, 54], before: 12, after: 5, gap: 6, nameFs: 17, rule: true },
+  modern: { fs: 10.5, lh: 1.3, ff: "Arial, Helvetica, sans-serif", margin: [54, 54, 54, 54], before: 12, after: 5, gap: 6, nameFs: 18, rule: false },
+  compact: { fs: 9, lh: 1.22, ff: "Arial, Helvetica, sans-serif", margin: [36, 40, 36, 40], before: 8, after: 3, gap: 3, nameFs: 14, rule: true },
+};
+
+// Everything the preview needs to know about the page: size, margins, type, spacing.
+function pageSpec(r, template = "original") {
+  const d = TPL_DEFAULTS[template] || TPL_DEFAULTS.original;
+  const pg = template === "original" ? r?.format?.page : null;
+  const hd = template === "original" ? r?.format?.heading : null;
+  const A4 = pg?.size === "A4";
+  const wPt = pg?.widthPt || (A4 ? 595.3 : 612), hPt = pg?.heightPt || (A4 ? 841.9 : 792);
+  const m = pg?.margins ? [pg.margins.top, pg.margins.right, pg.margins.bottom, pg.margins.left] : d.margin;
+  const lhRaw = pg?.lineHeight;
+  return {
+    size: pg?.size || "Letter", wPt, hPt, margin: m,
+    fs: pg?.fontSizePt || d.fs, lh: lhRaw ? Math.max(1.05, lhRaw + 0.08) : d.lh,
+    ff: pg?.font ? fontStackClient(pg.font) : d.ff,
+    before: pg?.sectionBeforePt != null ? pg.sectionBeforePt : d.before, after: pg?.headingAfterPt != null ? pg.headingAfterPt : d.after,
+    nameFs: pg?.nameSizePt || d.nameFs, contactFs: pg?.contactSizePt || 0,
+    headerAlign: pg?.headerAlign || (template === "modern" ? "left" : "center"),
+    rule: hd ? hd.rule : d.rule, gap: d.gap, headBold: hd ? hd.bold !== false : true,
+  };
+}
+function fontStackClient(name) {
+  const alt = { Calibri: "Calibri, Carlito", Arial: "Arial, Arimo, Helvetica", "Times New Roman": "'Times New Roman', Tinos", Cambria: "Cambria, Caladea" }[name] || `'${name}'`;
+  return `${alt}, ${/times|georgia|garamond|cambria|palatino/i.test(name) ? "Georgia, serif" : "'Segoe UI', Arial, sans-serif"}`;
+}
+
+// Inline lists keep a separator glued to the previous item so a wrapped line never starts with "|".
+function inlineList(items, sep) {
+  const s = (sep || " | ").trim();
+  const glue = s === "," ? ", " : `&nbsp;${esc(s)} `;
+  return items.map((t) => `<span class="nw">${esc(t)}</span>`).join(glue);
+}
+
+// One block = one unbreakable piece of the page. Spacing is padding, so block heights add up exactly.
+function resumeBlocks(r, template = "original") {
   const fmt = r.format || {};
   const c = r.contact || {};
   const original = template === "original";
+  const sp = pageSpec(r, template);
   const hcase = original ? fmt.headingCase || "UPPERCASE" : template === "modern" ? "Title Case" : "UPPERCASE";
   const bullet = original && fmt.bulletChar ? fmt.bulletChar.trim().slice(0, 2) : "•";
   const lay = layoutFrom(fmt);
   const contact = [c.location, c.phone, c.email, ...(c.links || [])].filter(Boolean).map(linkify).join(original ? esc(lay.sep.includes("|") ? "  |  " : "  ·  ") : "  ·  ");
-  let h = `<article class="paper tpl-${template}" style="--bullet:'${bullet.replace(/'/g, "")} '">`;
-  h += `<header><h1 class="rs-name">${esc(c.name)}</h1>${c.headline ? `<p class="rs-headline">${esc(c.headline)}</p>` : ""}${contact ? `<p class="rs-contact">${contact}</p>` : ""}</header>`;
+  const blocks = [];
+  const add = (h, keep = false) => blocks.push({ h, keep });
+  add(`<header class="rb rb-header" style="text-align:${sp.headerAlign};font-size:${sp.fs}pt"><h1 class="rs-name" style="font-size:${sp.nameFs}pt">${esc(c.name)}</h1>${c.headline ? `<p class="rs-headline">${esc(c.headline)}</p>` : ""}${contact ? `<p class="rs-contact"${sp.contactFs ? ` style="font-size:${sp.contactFs}pt"` : ""}>${contact}</p>` : ""}</header>`);
   for (const s of r.sections || []) {
-    h += `<section class="rs-section"><h2 class="rs-heading">${esc(applyCase(s.heading, hcase))}</h2>`;
-    if (s.text) h += `<p class="rs-text">${esc(s.text)}</p>`;
-    for (const it of s.items || []) {
-      let left, right;
-      if (original) {
+    const L = s.layout || null;
+    add(`<div class="rb rb-h" style="padding-top:${sp.before}pt;padding-bottom:${sp.after}pt"><h2 class="rs-heading${sp.rule ? "" : " no-rule"}${sp.headBold ? "" : " plain"}">${esc(applyCase(s.heading, hcase))}</h2></div>`, true);
+    if (s.text) for (const para of String(s.text).split(/\n+/)) add(`<p class="rb rs-text">${esc(para)}</p>`);
+    const items = s.items || [];
+    if (L?.mode === "inline" && items.length && items.every((it) => it.title && !it.bullets?.length && !it.organization && !it.dates)) {
+      add(`<p class="rb rs-inline">${inlineList(items.map((it) => it.title), L.sep)}</p>`);
+      continue;
+    }
+    items.forEach((it, idx) => {
+      const gap = idx === 0 ? 0 : L?.itemGapPt != null && original ? L.itemGapPt : sp.gap;
+      let left, right = "", below = "";
+      if (L?.mode === "labelled" && it.title && !it.organization && !it.dates && !it.bullets?.length) {
+        add(`<div class="rb rs-label" style="padding-top:${idx ? 1 : 0}pt"><b>${esc(it.title)}:</b> ${esc(it.details)}</div>`);
+        return;
+      }
+      if (original && L?.order?.length) {
+        const fields = [...L.order, ...["title", "organization", "location"].filter((f) => !L.order.includes(f))];
+        const boldSet = new Set(L.boldFields?.length ? L.boldFields : [L.order[0]]);
+        const sepTxt = L.sep && L.sep.trim() === "|" ? " | " : L.sep || " | ";
+        left = fields.filter((f) => it[f]).map((f) => (boldSet.has(f) ? `<b>${esc(it[f])}</b>` : esc(it[f]))).join(esc(sepTxt));
+        const place = L.datesPlacement || "right";
+        if (it.dates) {
+          if (place === "below") below = esc(it.dates);
+          else if (place === "inline") left += `${esc(sepTxt)}${esc(it.dates)}`;
+          else right = esc(it.dates);
+        }
+      } else if (original) {
         const ord = lay.datesRight ? lay.order.filter((k) => k !== "dates") : lay.order;
         left = ord.map((k) => it[k]).filter(Boolean).map((v, i) => (i === 0 ? `<b>${esc(v)}</b>` : esc(v))).join(esc(lay.sep));
         right = lay.datesRight ? esc(it.dates || "") : "";
@@ -346,17 +409,75 @@ function renderResume(r, template = "original") {
         left = [it.title && `<b>${esc(it.title)}</b>`, it.organization && esc(it.organization)].filter(Boolean).join(template === "modern" ? " — " : ", ");
         right = [it.location, it.dates].filter(Boolean).map(esc).join(" · ");
       }
-      h += `<div class="rs-item">${left || right ? `<div class="rs-line"><span>${left}</span><span class="rs-right">${right}</span></div>` : ""}`;
-      if (it.details) h += `<p class="rs-details">${esc(it.details)}</p>`;
-      if (it.bullets?.length) h += `<ul class="rs-bullets">${it.bullets.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>`;
-      h += `</div>`;
-    }
-    h += `</section>`;
+      const hasMore = !!(below || it.details || it.bullets?.length);
+      if (left || right) add(`<div class="rb rs-line" style="padding-top:${gap}pt"><span>${left}</span><span class="rs-right">${right}</span></div>`, hasMore);
+      if (below) add(`<div class="rb rs-dateline">${below}</div>`, !!(it.details || it.bullets?.length));
+      if (it.details) add(`<p class="rb rs-details">${esc(it.details)}</p>`, !!it.bullets?.length);
+      (it.bullets || []).forEach((b, bi) => add(`<ul class="rb rs-bullets"><li style="padding-top:${bi ? 1 : 2}pt">${esc(b)}</li></ul>`));
+    });
   }
-  return h + `</article>`;
+  const css = `--bullet:'${bullet.replace(/'/g, "")} ';--fs:${sp.fs}pt;--lh:${sp.lh};--ff:${sp.ff.replace(/"/g, "'")}`;
+  return { blocks, css, sp };
 }
 
-function printHTML(html) {
+// Borderless: one continuous sheet. Used for print too.
+function renderResume(r, template = "original") {
+  if (!r) return "";
+  const { blocks, css } = resumeBlocks(r, template);
+  return `<article class="paper tpl-${template}" style="${css}">${blocks.map((b) => b.h).join("")}</article>`;
+}
+
+// Page view: measure every block at the real page width, then deal them onto Letter/A4 sheets.
+function paintResume(el, r, template = "original", view = "page") {
+  if (!r) { el.innerHTML = ""; return; }
+  if (view !== "page") { el.innerHTML = renderResume(r, template); return; }
+  const { blocks, css, sp } = resumeBlocks(r, template);
+  const PX = 96 / 72;
+  const W = sp.wPt * PX, H = sp.hPt * PX;
+  const [mt, mr, mb, ml] = sp.margin.map((v) => v * PX);
+  const contentW = W - ml - mr, contentH = H - mt - mb;
+  const probe = document.createElement("div");
+  probe.className = `rs-measure tpl-${template}`;
+  probe.style.cssText = `${css};width:${contentW}px`;
+  probe.innerHTML = blocks.map((b) => b.h).join("");
+  el.innerHTML = "";
+  el.appendChild(probe);
+  const hs = [...probe.children].map((n) => n.getBoundingClientRect().height);
+  probe.remove();
+  const pages = [[]];
+  let used = 0;
+  blocks.forEach((b, i) => {
+    const h = hs[i] || 0;
+    const cur = pages.at(-1);
+    if (used + h > contentH + 0.5 && cur.length) {
+      // Don't strand a heading or an entry's title line at the bottom of a page.
+      let k = cur.length;
+      while (k > 0 && blocks[cur[k - 1]].keep) k--;
+      if (k === 0) k = cur.length;
+      const moved = cur.splice(k);
+      pages.push(moved);
+      used = moved.reduce((n, j) => n + hs[j], 0);
+    }
+    pages.at(-1).push(i);
+    used += h;
+  });
+  const lastFill = Math.min(1, used / contentH);
+  const avail = el.clientWidth || W;
+  const zoom = Math.min(1, avail / W);
+  const sheets = pages.map((idx, n) => `<div class="sheet" style="width:${W}px;height:${H}px;padding:${mt}px ${mr}px ${mb}px ${ml}px"><div class="paper-inner tpl-${template}" style="${css}">${idx.map((i) => blocks[i].h).join("")}</div><span class="sheet-no">Page ${n + 1} of ${pages.length}</span></div>`).join("");
+  const orig = template === "original" ? r.format?.page : null;
+  const note = pages.length > 1 && lastFill < 0.2
+    ? `Page ${pages.length} is only ${Math.round(lastFill * 100)}% full, so trimming a few lines would bring this to ${pages.length - 1} page${pages.length > 2 ? "s" : ""}.`
+    : pages.length === 1 && lastFill > 0.97 ? "This page is completely full; any addition will spill onto a second page." : "";
+  const inch = (pt) => `${Math.round((pt / 72) * 100) / 100}″`;
+  el.innerHTML = `<div class="page-info small muted"><b>${pages.length} page${pages.length > 1 ? "s" : ""}</b> · ${esc(sp.size)} · margins ${sp.margin.every((v) => v === sp.margin[0]) ? inch(sp.margin[0]) : sp.margin.map(inch).join(" / ")} · ${esc(orig?.font || (sp.ff.split(",")[0].replace(/['"]/g, "")))} ${sp.fs}pt${note ? `<br>${esc(note)}` : ""}</div>
+    <div class="sheets" style="zoom:${zoom}">${sheets}</div>`;
+}
+
+function printHTML(html, pageCss = "") {
+  let st = $("#pagePrintStyle");
+  if (!st) { st = document.createElement("style"); st.id = "pagePrintStyle"; document.head.appendChild(st); }
+  st.textContent = pageCss ? `@media print { @page { ${pageCss} } }` : "";
   $("#printArea").innerHTML = html;
   setTimeout(() => window.print(), 50);
 }
@@ -372,8 +493,10 @@ async function exportDocx(payload, name) {
 
 // Shared export bar for a structured resume.
 function resumeExportBar(id) {
+  const view = S.ui.resumeView || "page";
   return `<div class="row" data-export="${id}">
     <div class="seg" role="radiogroup" aria-label="Template">${["original", "classic", "modern", "compact"].map((t, i) => `<label><input type="radio" name="tpl-${id}" value="${t}" ${i === 0 ? "checked" : ""}>${t === "original" ? "Original format" : t[0].toUpperCase() + t.slice(1)}</label>`).join("")}</div>
+    <div class="seg" role="radiogroup" aria-label="Preview style">${[["page", "Page view"], ["flow", "Borderless"]].map(([v, l]) => `<label><input type="radio" name="view-${id}" value="${v}" ${view === v ? "checked" : ""}>${l}</label>`).join("")}</div>
     <span class="grow"></span>
     <button class="btn small" data-act="print">Print / PDF</button>
     <button class="btn small" data-act="docx">DOCX</button>
@@ -385,15 +508,26 @@ function bindResumeExport(root, id, getResume) {
   const bar = $(`[data-export="${id}"]`, root);
   const prev = $(`[data-preview="${id}"]`, root);
   if (!bar) return;
-  const tpl = () => $("input[type=radio]:checked", bar)?.value || "original";
-  const draw = () => { prev.innerHTML = renderResume(getResume(), tpl()); };
+  const tpl = () => $(`input[name="tpl-${id}"]:checked`, bar)?.value || "original";
+  const view = () => $(`input[name="view-${id}"]:checked`, bar)?.value || "page";
+  const draw = () => { S.ui.resumeView = view(); paintResume(prev, getResume(), tpl(), view()); };
   bar.addEventListener("change", draw);
+  let lastW = 0;
+  const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
+    if (!prev.isConnected) return ro.disconnect();
+    const w = Math.round(prev.clientWidth);
+    if (w && Math.abs(w - lastW) > 4) { lastW = w; draw(); }
+  }) : null;
+  ro?.observe(prev);
   bar.addEventListener("click", (e) => {
     const act = e.target.closest("[data-act]")?.dataset.act;
     if (!act) return;
     const r = getResume();
     const base = fileSafe(`${r.contact?.name || "Resume"}-${activeFocus().roles?.[0] || "Resume"}`);
-    if (act === "print") printHTML(renderResume(r, tpl()));
+    if (act === "print") {
+      const sp = pageSpec(r, tpl());
+      printHTML(renderResume(r, tpl()), `size: ${sp.size === "A4" ? "A4" : "letter"}; margin: ${sp.margin.map((v) => `${v}pt`).join(" ")};`);
+    }
     if (act === "docx") exportDocx({ kind: "resume", resume: r, template: tpl() }, `${base}.docx`);
     if (act === "txt") download(`${base}.txt`, toText(r));
     if (act === "copy") copyText(toText(r));
@@ -810,7 +944,7 @@ async function addResumeFromFile(file) {
   try {
     const data = await readFileAsBase64(file);
     const r = await api("POST", "/api/parse", { name: file.name, mime: file.type, data });
-    const item = { id: uid(), name: file.name.replace(/\.[^.]+$/, ""), createdAt: new Date().toISOString(), text: r.text, meta: r.meta, structured: null, source: "upload" };
+    const item = { id: uid(), name: file.name.replace(/\.[^.]+$/, ""), createdAt: new Date().toISOString(), text: r.text, layout: r.layout || null, meta: r.meta, structured: null, source: "upload" };
     S.resumes.items.unshift(item);
     if (!S.resumes.activeId) S.resumes.activeId = item.id;
     S.ui.resumeSel = item.id;
@@ -824,7 +958,7 @@ async function addResumeFromFile(file) {
 }
 
 function structureResume(item) {
-  return runAI("structure", "structureResume", { text: item.text }, {
+  return runAI("structure", "structureResume", { text: item.text, layout: item.layout || null }, {
     label: `Reading the structure of “${item.name}”…`, expect: 40,
     onDone: (r) => {
       item.structured = r.data;
@@ -900,7 +1034,7 @@ function resumeDetailHTML(r) {
     ${!r.structured ? `<div class="notice info" style="margin-bottom:10px"><div class="grow">To use templates, the format lock and tailoring, Claude reads this resume into sections (wording copied exactly, nothing improved).</div><button class="btn small primary" id="resStructure"><span class="ai-dot"></span>Structure it</button></div>${slotHTML("structure")}` : ""}
     <div class="tabs" role="tablist">${[["preview", "Preview & export", !!r.structured], ["edit", "Edit", true], ["text", "Plain text", true]].filter((x) => x[2]).map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-rtab="${k}">${l}</button>`).join("")}</div>
     <div id="resTab">
-      ${tab === "preview" && r.structured ? `${r.structured.format ? `<p class="small muted">Detected format: ${esc(r.structured.format.headingCase)} headings · bullet “${esc(r.structured.format.bulletChar)}” · ${esc(r.structured.format.dateStyle)} · ${esc(r.structured.format.itemLayout)}</p>` : ""}${resumeExportBar("res")}` : ""}
+      ${tab === "preview" && r.structured ? `${r.structured.format ? `<p class="small muted">Detected format: ${esc(r.structured.format.headingCase)} headings · bullet “${esc(r.structured.format.bulletChar)}” · ${esc(r.structured.format.dateStyle)} · ${esc(r.structured.format.itemLayout)}${r.structured.format.page ? "" : " · page layout not measured"} <button class="btn small ghost" id="resRestructure" title="Re-check line breaks, separators and date placement against your original, without using AI">Fix formatting</button></p>${slotHTML("structure")}` : ""}${resumeExportBar("res")}` : ""}
       ${tab === "edit" ? (r.structured ? `<div id="resEditor">${structuredEditorHTML(r.structured)}</div><p class="small muted" style="margin-top:8px">Changes save automatically.</p>` : `<div class="field"><label>Resume text</label><textarea id="resText" class="xtall">${esc(r.text)}</textarea></div>`) : ""}
       ${tab === "text" ? `<div class="row" style="margin-bottom:8px"><button class="btn small" data-copy-from="#plainText">Copy</button><button class="btn small" id="dlTxt">Download .txt</button></div><textarea id="plainText" class="xtall mono" readonly>${esc(r.structured ? toText(r.structured) : r.text)}</textarea>` : ""}
     </div></div>`;
@@ -924,6 +1058,16 @@ function bindResumeDetail(main, r) {
     rerender();
   });
   $("#resStructure")?.addEventListener("click", () => structureResume(r));
+  $("#resRestructure")?.addEventListener("click", async () => {
+    try {
+      const x = await api("POST", "/api/relayout", { structured: r.structured, text: r.text, layout: r.layout || null });
+      r.structured = x.structured;
+      if (x.measured) r.layout = x.layout;
+      save("resumes");
+      toast(x.measured ? "Formatting re-applied from the original file" : "Formatting re-checked from the text. Re-upload the file for exact page size, margins and fonts.");
+      rerender();
+    } catch (e) { toast(e.message, "bad"); }
+  });
   $$("[data-rtab]", main).forEach((b) => b.addEventListener("click", () => { S.ui.resumeTab = b.dataset.rtab; rerender(); }));
   if (r.structured) bindResumeExport(main, "res", () => r.structured);
   const ed = $("#resEditor");
@@ -1081,7 +1225,7 @@ view("evaluate", "Evaluate & Tailor", (main) => {
     if (!hasJob()) return toast("Paste the job description first.", "bad");
     if (!S.status.aiReady) return runAI("tailor", "tailor", {});
     if (!r.structured) {
-      await runAI("structure", "structureResume", { text: r.text }, { label: "Step 1 of 2: reading your resume's structure…", expect: 40, onDone: (x) => { r.structured = x.data; save("resumes"); } });
+      await runAI("structure", "structureResume", { text: r.text, layout: r.layout || null }, { label: "Step 1 of 2: reading your resume's structure…", expect: 40, onDone: (x) => { r.structured = x.data; save("resumes"); } });
       if (!r.structured) return;
     }
     const answers = [t.facts, ...(S.ui.evalAnswers || []).filter((a) => a?.a?.trim()).map((a) => `Q: ${a.q}\nA: ${a.a}`)].filter(Boolean).join("\n\n");
