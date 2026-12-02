@@ -11,6 +11,7 @@ import { searchJobs, verifyPosting, pruneClosed, assess, SOURCE_INFO, AGENCY_DIR
 import { experienceYears } from "./lib/fit.js";
 import { parseUpload, resumeToDocx, coverLetterToDocx, resumeToText } from "./lib/files.js";
 import { analyzeLayout, reconcileLayout, textLines } from "./lib/layout.js";
+import { buildEvidence, evidenceForPrompt, verifyEvaluation } from "./lib/evidence.js";
 import { tasks, aiStatus, requireAi } from "./lib/ai.js";
 import { COMPAT, fieldsFor, providerList } from "./lib/providers.js";
 import { SEARCH_PROVIDERS } from "./lib/search.js";
@@ -395,6 +396,24 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
     const entry = { data: r.data, sources: r.sources, fetchedAt: new Date().toISOString(), model: r.model };
     write("companies", { ...(read("companies", {}) || {}), [ck]: entry });
     return { ...entry, cached: false, usage: r.usage };
+  }
+  if (name === "companyBrief") {
+    if (!input.company) throw fail(400, "Which company?");
+    const cache = read("briefs", {}) || {};
+    const ck = key(input.company);
+    const hit = cache[ck];
+    if (hit && !input.refresh && Date.now() - new Date(hit.fetchedAt).getTime() < COMPANY_TTL) return { ...hit, cached: true };
+    const r = await fn(input);
+    const entry = { data: r.data, sources: r.sources, fetchedAt: new Date().toISOString(), model: r.model };
+    write("briefs", { ...cache, [ck]: entry });
+    return { ...entry, cached: false, usage: r.usage };
+  }
+  if (name === "evaluate") {
+    const text = input.resume?.text || (input.resume?.structured ? resumeToText(input.resume.structured) : "");
+    input.evidence = evidenceForPrompt(buildEvidence({ resumeText: text, job: input.job || {} }));
+    const result = await fn(input);
+    result.data = verifyEvaluation(result.data, text, buildEvidence({ resumeText: text, job: input.job || {} }));
+    return result;
   }
   if (name === "webJobSearch") {
     const focus = activeFocus(input.profile);

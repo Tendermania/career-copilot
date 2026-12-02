@@ -687,7 +687,7 @@ function renderNav() {
   fp.innerHTML = (S.profile.focuses || []).map((f) => `<option value="${esc(f.id)}" ${f.id === activeFocus().id ? "selected" : ""}>${esc(f.label)}</option>`).join("") + `<option value="__suggest">＋ Add a focus from my resume…</option>`;
   fp.closest("label").title = "Your active career focus. It sets your job-search roles, ATS keywords, AI writing context and the example text across the app. Switch it any time.";
 }
-const BUSY_MAP = { interests: ["angles", "voice"], evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], networking: ["referral", "outreach"], cover: ["cover", "humanize"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
+const BUSY_MAP = { interests: ["angles", "voice"], evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], networking: ["referral", "outreach"], cover: ["cover", "humanize", "brief"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
 function updateNavBusy() {
   for (const el of $$("[data-busy]")) el.hidden = !(BUSY_MAP[el.dataset.busy] || []).some((k) => S.pending[k]);
 }
@@ -1396,6 +1396,16 @@ view("evaluate", "Evaluate & Tailor", (main) => {
   });
 });
 
+// What was actually searched for in the resume, so a "missing" claim can be checked at a glance.
+function evidencePanel(v, d) {
+  if (!v?.items) return "";
+  const chip = (i) => `<span class="chip ${i.status === "direct" ? "good" : i.status === "implied" ? "info" : "bad"}" title="${esc(i.line ? `${i.via}: ${i.line}` : "Searched the whole resume; not found")}">${esc(i.skill)}${i.status === "implied" ? ` ← ${esc(i.via)}` : ""}</span>`;
+  const fixes = [...(v.removed || []).map((r) => `Removed “${r.requirement}” as a gap: ${r.evidence}`), ...(v.downgraded || []).map((r) => `“${r.requirement}” is covered (${r.evidence}); reduced to a wording suggestion`)];
+  return `<hr><h4>Evidence check <span class="hint">searched your resume text for every skill the posting names${v.coverage != null ? ` · ${v.coverage}% covered` : ""}</span></h4>
+    ${v.items.length ? `<div class="chips">${v.items.map(chip).join("")}</div><p class="small muted" style="margin-top:6px">Green = named on your resume. Blue = covered by a tool you list. Red = not found anywhere. Hover a chip for the line it came from.</p>` : `<p class="small muted">The posting doesn't name specific tools or skills I can check.</p>`}
+    ${fixes.length ? `<div class="notice good small" style="margin-top:8px"><div class="grow"><b>Corrected after checking:</b><ul class="plain">${fixes.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>${v.scoreAdjustment ? `<span class="muted">Fit score raised by ${v.scoreAdjustment} (from ${esc(d.verification_originalFit)}) to account for this.</span>` : ""}</div></div>` : ""}`;
+}
+
 slots.evaluate = {
   render: (r) => {
     const d = r.data;
@@ -1403,6 +1413,7 @@ slots.evaluate = {
     return `<div class="card"><div class="row" style="flex-wrap:nowrap;align-items:flex-start">${scoreRing(Math.round(d.fitScore))}<div class="grow">
       <div class="row"><span class="badge ${vClass}">${esc(d.verdict)}</span><span class="badge accent">${esc(d.recommendation)}</span></div>
       <p style="margin:8px 0 0;font-size:1.05rem" contenteditable="true">${esc(d.headline)}</p></div></div>
+      ${evidencePanel(d.verification, d)}
       <hr><h4>What a recruiter sees in 6 seconds</h4><p contenteditable="true">${esc(d.recruiterSixSeconds)}</p>
       <div class="grid cols-2"><div><h4>Strengths</h4><ul class="list">${d.strengths.map((s) => `<li><b contenteditable="true">${esc(s.point)}</b><div class="small muted" contenteditable="true">${esc(s.evidence)}</div></li>`).join("")}</ul></div>
       <div><h4>Gaps</h4><ul class="list">${d.gaps.map((g) => `<li><div class="row">${sevBadge(g.severity)}<b class="grow">${esc(g.requirement)}</b></div><div class="small muted">${esc(g.status)}</div><div class="small" contenteditable="true">${esc(g.suggestion)}</div></li>`).join("") || '<li class="muted">No major gaps.</li>'}</ul></div></div>
@@ -2083,16 +2094,18 @@ view("cover", "Cover Letters", (main) => {
   <div class="split"><div class="stack">
     <div class="card"><h2>Job</h2>${jobPickerHTML("cl", { compact: true })}${resumePickerHTML()}</div>
     <div class="card"><h2>Style</h2>
-      <div class="grid cols-2">
+      <div class="grid cols-2 tight">
         <div class="field"><label>Format</label><select data-co="format">${[["letter", "Classic letter"], ["email", "Email to a person"], ["portal", "Application text box"], ["dm", "Short DM"], ["pitch", "Creative pitch (unconventional)"]].map(([v, l]) => `<option value="${v}" ${o.format === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="field"><label>Tone</label><select data-co="tone">${["warm and direct", "confident and concise", "enthusiastic but grounded", "formal", "playful (for studios with personality)"].map((t) => `<option ${o.tone === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
         <div class="field"><label>Length</label><select data-co="length">${["short (150-200 words)", "standard (250-350 words)", "long (400-450 words)"].map((t) => `<option ${o.length === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
         <div class="field"><label>To <span class="hint">optional</span></label><input type="text" data-co="recipient" value="${esc(o.recipient)}" placeholder="Sam Lee, Creative Director"></div>
       </div>
-      <div class="field"><label>Why this job? <span class="hint">your hook: a project of theirs, a connection, a reason</span></label><textarea data-co="hook" style="min-height:70px">${esc(o.hook)}</textarea></div>
+      <div class="field"><label>Why this job?<span class="hint block">Your hook: a project of theirs, a connection, a reason</span></label><textarea data-co="hook" style="min-height:70px">${esc(o.hook)}</textarea></div>
       ${S.profile.interests?.length ? `<label>Weave in my interests <span class="hint">only where they honestly connect</span></label><div class="checks" style="margin-bottom:12px">${S.profile.interests.map((i) => `<label class="check"><input type="checkbox" data-ci="${esc(i.id)}" ${(o.interestIds || []).includes(i.id) ? "checked" : ""}>${esc(i.title)}</label>`).join("")}</div>` : `<p class="small muted"><a href="#/interests">Add interests</a> to weave your own story into letters.</p>`}
       <div class="field"><label>Anything else <span class="hint">optional</span></label><input type="text" data-co="notes" value="${esc(o.notes)}" placeholder="Mention I can start in January"></div>
-      <button class="btn primary" id="clRun"><span class="ai-dot"></span>Write cover letter</button></div>
+      <label class="check" style="margin-bottom:12px"><input type="checkbox" data-co-research ${o.research === false ? "" : "checked"}>Research the company's values and recent work first, and use it</label><p class="small muted" style="margin:-8px 0 12px 26px">A quick web search using the company name above. Results are saved for 14 days, and you can untick anything you don't want used.</p>
+      <div class="row"><button class="btn primary" id="clRun"><span class="ai-dot"></span>Write cover letter</button><button class="btn" id="clResearch">Research only</button></div></div>
+    ${slotHTML("brief")}
     ${saved.length ? `<div class="card"><h2>Saved letters</h2><ul class="list">${saved.map((d) => `<li class="row"><button class="btn ghost small grow" style="justify-content:flex-start" data-load="${esc(d.id)}">${esc(d.title)}</button><span class="small muted">${fmtDate(d.createdAt)}</span><button class="btn small ghost danger" data-del="${esc(d.id)}" aria-label="Delete">✕</button></li>`).join("")}</ul></div>` : ""}
   </div><div>${slotHTML("cover")}</div></div>`;
   bindJobPicker(main);
@@ -2100,12 +2113,30 @@ view("cover", "Cover Letters", (main) => {
   main.addEventListener("input", (e) => { if (e.target.dataset.co) o[e.target.dataset.co] = e.target.value; });
   main.addEventListener("change", (e) => {
     if (e.target.dataset.co) o[e.target.dataset.co] = e.target.value;
+    if (e.target.matches("[data-co-research]")) o.research = e.target.checked;
     if (e.target.dataset.ci) { const set = new Set(o.interestIds || []); e.target.checked ? set.add(e.target.dataset.ci) : set.delete(e.target.dataset.ci); o.interestIds = [...set]; }
   });
-  $("#clRun").addEventListener("click", () => {
+  // Returns the research to use for this letter (cached per company), or null if skipped or unavailable.
+  const getBrief = async (force = false) => {
+    const company = (S.ui.job.company || "").trim();
+    if (!company) { toast("Add the company name first so I know who to research.", "bad"); return null; }
+    const have = S.results.brief;
+    if (!force && have?.data && String(have.data.company || "").toLowerCase().includes(company.toLowerCase().slice(0, 12))) return have.data;
+    S.ui.briefOff = [];
+    await runAI("brief", "companyBrief", { company, role: S.ui.job.title, refresh: force }, { label: `Researching ${company}'s values and recent work…`, expect: 60 });
+    return S.results.brief?.data?.hooks ? S.results.brief.data : null;
+  };
+  const withHooks = (b) => (b ? { ...b, hooks: (b.hooks || []).filter((_, i) => !(S.ui.briefOff || []).includes(i)) } : null);
+  $("#clResearch").addEventListener("click", () => getBrief(true));
+  $("#clRun").addEventListener("click", async () => {
     if (!hasJob()) return toast("Paste the job description first.", "bad");
     S.ui.coverDocId = null;
-    runAI("cover", "coverLetter", { resume: resumeForAI(pickedResume()), job: jobForAI(), options: { ...o } }, { label: "Writing your letter…", expect: 60 });
+    let brief = null;
+    if (o.research !== false && (S.ui.job.company || "").trim()) {
+      brief = await getBrief(false);
+      if (!brief) toast("Couldn't research the company, so the letter is written without it.", "bad");
+    }
+    runAI("cover", "coverLetter", { resume: resumeForAI(pickedResume()), job: jobForAI(), options: { ...o, company: withHooks(brief) } }, { label: "Writing your letter…", expect: 60 });
   });
   main.addEventListener("click", (e) => {
     const l = e.target.closest("[data-load]");
@@ -2136,6 +2167,7 @@ slots.cover = {
       ${slotHTML("humanize")}
       <hr><h4>Check it</h4><p class="small muted" id="clTellsMsg">${tells.length ? `Generic or AI-sounding: <b>${esc(tells.join(", "))}</b>. Rewrite those in your own words.` : "No stock phrases found."} Bracketed bits are placeholders to fill in.</p>
       <div class="out-block" id="clPreview">${highlightTells(d.body)}</div>
+      ${d.companyFacts?.length ? `<h4 style="margin-top:12px">Company facts used <span class="hint">verify these before sending</span></h4>${list(d.companyFacts)}` : ""}
       ${d.personalTouches?.length ? `<h4 style="margin-top:12px">Details from your profile <span class="hint">check these are right</span></h4>${list(d.personalTouches)}` : ""}
       ${d.placeholders?.length ? `<h4 style="margin-top:12px">Fill in</h4><div class="chips">${d.placeholders.map((p) => `<span class="chip">${esc(p)}</span>`).join("")}</div>` : ""}
     </div>`;
@@ -2169,6 +2201,33 @@ slots.cover = {
       label: "Rewriting in your voice…", expect: 30,
       onDone: (x) => { d.previousBody = d.body; d.body = x.data.text; const ex = S.documents.items.find((z) => z.id === S.ui.coverDocId); if (ex) { ex.data = clone(d); ex.editedAt = new Date().toISOString(); save("documents"); } refreshSlot("cover"); },
     }));
+  },
+};
+slots.brief = {
+  render: (r) => {
+    const d = r.data;
+    if (!d || d.raw) return `<div class="notice warn small" style="margin-top:12px">Couldn't read the research results. Try again, or write the letter without it.</div>`;
+    const off = S.ui.briefOff || [];
+    const link = (u) => (/^https?:\/\//.test(u || "") ? ` <a href="${esc(u)}" target="_blank" rel="noopener" class="small">source</a>` : "");
+    return `<div class="card" style="margin-top:14px"><div class="card-head"><h2>${esc(d.company)}: what I found</h2><span class="spacer"></span>${r.cached ? `<span class="badge">saved ${esc(fmtDate(r.fetchedAt))}</span>` : ""}<button class="btn small ghost" id="briefRefresh">Refresh</button></div>
+      <p>${esc(d.whatTheyDo)}</p>
+      ${d.mission && !/^not found/i.test(d.mission) ? `<h4>Mission</h4><p class="small">${esc(d.mission)}</p>` : ""}
+      ${d.values?.length ? `<h4>Values they state</h4><ul class="list">${d.values.map((v) => `<li><b>${esc(v.value)}</b><div class="small muted">${esc(v.evidence)}${link(v.source)}</div></li>`).join("")}</ul>` : `<p class="small muted">No stated values found.</p>`}
+      ${d.recentWork?.length ? `<h4>Recent work</h4>${list(d.recentWork)}` : ""}
+      ${d.tone ? `<h4>How they sound</h4><p class="small">${esc(d.tone)}</p>` : ""}
+      ${d.hooks?.length ? `<h4>Things the letter can reference <span class="hint">uncheck any you don't want</span></h4><div class="stack" style="gap:6px">${d.hooks.map((h, i) => `<label class="check" style="align-items:flex-start"><input type="checkbox" data-hook="${i}" ${off.includes(i) ? "" : "checked"}><span><b>${esc(h.angle)}</b>: ${esc(h.detail)}${link(h.source)}</span></label>`).join("")}</div>` : ""}
+      ${d.caution?.length ? `<h4>Be careful</h4>${list(d.caution)}` : ""}
+      <p class="small muted" style="margin-top:8px">${esc(d.confidence || "")}${r.sources?.length ? ` · ${r.sources.length} page${r.sources.length === 1 ? "" : "s"} read` : ""}</p></div>`;
+  },
+  bind: (el) => {
+    $("#briefRefresh", el)?.addEventListener("click", () => { S.ui.briefOff = []; runAI("brief", "companyBrief", { company: S.ui.job.company || S.results.brief?.data?.company, role: S.ui.job.title, refresh: true }, { label: "Researching again…", expect: 60 }); });
+    el.addEventListener("change", (e) => {
+      const i = e.target.dataset.hook;
+      if (i == null) return;
+      const off = new Set(S.ui.briefOff || []);
+      e.target.checked ? off.delete(+i) : off.add(+i);
+      S.ui.briefOff = [...off];
+    });
   },
 };
 slots.humanize = {
@@ -2304,9 +2363,10 @@ const DOC_TYPES = {
   outreach: { label: "Outreach", view: "networking", key: "outreach" },
   company: { label: "Company check", view: "companies", key: "company" },
   angles: { label: "Interest angles", view: "interests", key: "angles" },
+  brief: { label: "Company brief", view: "cover", key: "brief" },
 };
 // AI task -> what it is filed as. Anything not listed here is not archived.
-const ARCHIVE_TASKS = { evaluate: "evaluation", tailor: "tailor", coverLetter: "cover", interviewPrep: "interview", referralPlan: "referral", outreach: "outreach", companyResearch: "company", interestAngles: "angles" };
+const ARCHIVE_TASKS = { evaluate: "evaluation", tailor: "tailor", coverLetter: "cover", interviewPrep: "interview", referralPlan: "referral", outreach: "outreach", companyResearch: "company", interestAngles: "angles", companyBrief: "brief" };
 const docJobLabel = (j) => [j?.title, j?.company].filter(Boolean).join(" @ ");
 
 function docTitle(type, job, r, body) {
@@ -2318,6 +2378,7 @@ function docTitle(type, job, r, body) {
   if (type === "referral") return `Networking plan: ${job.company || job.title || "job"}`;
   if (type === "outreach") return `Outreach: ${body?.options?.channel || "messages"}${job.company ? ` · ${job.company}` : ""}`;
   if (type === "company") return `Company check: ${r.data?.company || body?.company || ""}`;
+  if (type === "brief") return `Company brief: ${r.data?.company || body?.company || ""}`;
   return `Interest angles: ${j || "job"}`;
 }
 
@@ -2325,7 +2386,7 @@ function docTitle(type, job, r, body) {
 function archiveResult(task, r, body) {
   const type = ARCHIVE_TASKS[task];
   if (!type || !r?.data || r.cached) return;
-  const isCompany = type === "company";
+  const isCompany = type === "company" || type === "brief";
   const jobFull = isCompany ? { title: body?.role || "", company: body?.company || r.data.company || "" } : clone(S.ui.job);
   const doc = {
     id: uid(), type, auto: true, createdAt: new Date().toISOString(),
