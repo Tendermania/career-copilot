@@ -170,7 +170,7 @@ button { font: inherit; }
 .chip button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 0 0 4px; }
 
 /* ---------- Notices ---------- */
-.notice { border-radius: var(--radius); padding: 12px 14px; border: 1px solid transparent; display: flex; gap: 10px; align-items: flex-start; }
+.notice { border-radius: var(--radius); padding: 12px 14px; border: 1px solid transparent; display: flex; gap: 10px; align-items: center; }
 .notice > :last-child { margin-bottom: 0; }
 .notice.info { background: var(--info-soft); color: var(--text); border-color: color-mix(in srgb, var(--info) 25%, transparent); }
 .notice.warn { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 25%, transparent); }
@@ -344,3 +344,10 @@ button.link { border: 0; background: none; padding: 0; font-size: .78rem; color:
 button.link:hover { color: var(--accent); }
 button.link.danger:hover { color: var(--bad); }
 td .tact { margin: 0; white-space: nowrap; }
+
+/* Get a referral */
+.ref-row { display: flex; gap: 10px; align-items: flex-start; }
+.ref-check { margin: 0; padding-top: 6px; }
+.ref-check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.ref-bar { position: sticky; bottom: 12px; z-index: 5; display: flex; align-items: center; gap: 10px; margin-top: 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
+.ref-bar[hidden] { display: none; }

@@ -26,7 +26,13 @@ browser UI. Built for motion designers first, and works for any field.
   connections to find people at the companies you're pursuing. A company map shows your
   jobs, leads and unused connections side by side with a suggested next move. AI can assess
   a lead and plan the approach, re-rank your connections, and build a plan across all your
-  leads. Plus the per-job referral plan and outreach drafts with character counters.
+  leads. **Get a referral** takes one job and finds who could refer you: your LinkedIn
+  connections and leads at that company, people in your field elsewhere who may know someone
+  there, and (with Claude) people in your field who work there, found on public pages. Tick
+  the ones you want and it drafts every message at once, each different and in your voice. You
+  copy and send each yourself, press "I sent this", and a follow-up reminder is set. It never
+  logs in to LinkedIn or sends anything for you. Plus the per-job referral plan and outreach
+  drafts with character counters.
 - **Cover letters and interview prep**, written from your profile and voice samples.
 - **Tracker**: every job you applied to, saved → applied → interviewing → offer, with
   follow-up reminders, how many you've sent and heard back from, and your leads at each
@@ -82,6 +88,7 @@ Add keys in **Settings** (or in a `.env` file, see below).
 | --- | --- | --- |
 | Anthropic API key (Claude) | Evaluation, tailoring, resume structuring, cover letters, outreach, referral plans, lead assessment, networking plans, interview prep, company research, AI web job search | [console.anthropic.com](https://console.anthropic.com/settings/keys) → API keys (add billing credit) |
 | DeepSeek API key (alternative to Claude) | The same AI features **except** company research and AI web job search (DeepSeek's API has no web search) | [platform.deepseek.com](https://platform.deepseek.com/api_keys) → API keys (top up your balance) |
+| Local AI (no key) | The same AI features **except** company research and AI web job search. Runs on your own computer, free, and nothing leaves it | Install [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai), download a model, turn on its local server, then pick **Local AI** in Settings |
 | Adzuna app ID + key | Adzuna (large job aggregator) | [developer.adzuna.com](https://developer.adzuna.com/) → register → create an app |
 | RapidAPI key | JSearch: LinkedIn, Indeed, Glassdoor, ZipRecruiter via Google for Jobs | [rapidapi.com](https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch) → subscribe to JSearch (free plan) → copy `X-RapidAPI-Key` |
 | USAJOBS key + email | US federal jobs | [developer.usajobs.gov](https://developer.usajobs.gov/apirequest/) → request an API key (use the same email in Settings) |
@@ -107,6 +114,15 @@ fix if something doesn't match. Company check and the AI web search job source n
 so they only work with Claude. The DeepSeek model defaults to `deepseek-v4-flash`; if DeepSeek
 renames its models, change the name in Settings. Per DeepSeek's privacy policy, what you send
 (resume, job text) is processed and stored on servers in China.
+
+**Local AI.** Programs like Ollama and LM Studio run a model on your computer and offer a small
+local server that speaks the same "OpenAI-compatible" protocol many cloud AIs use. So it is
+still an API, just one running on your machine, with no key and no per-use cost. In Settings
+choose **Local AI**, press Ollama (`http://localhost:11434/v1`) or LM Studio
+(`http://localhost:1234/v1`), then **Test connection & find models** and save. Use a 7B+
+model and raise its context length to 16k or more: long resumes get cut off at Ollama's small
+default. Small local models are slower and less careful than Claude, and company check and the
+AI web job search need web search, which only Claude provides.
 
 **Model.** The default Claude model is `claude-opus-5-5`. You can switch to a cheaper, faster model
 (for example `claude-sonnet-5-5`) in Settings.

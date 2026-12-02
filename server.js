@@ -8,10 +8,10 @@ import { getAsset } from "node:sea";
 import { loadDotEnv, read, write, isAllowedKey, settings, DEFAULT_BOARDS, IS_SEA } from "./lib/store.js";
 import { analyze } from "./lib/ats.js";
 import { findAiTells, findSkills, norm, AI_TELLS } from "./lib/text.js";
-import { parseConnections, overview, buildContext, matchCompany, rankConnections, leadQuality, RELATIONSHIPS, LEAD_STATUSES } from "./lib/network.js";
+import { parseConnections, referralCandidates, keepSourced, overview, buildContext, matchCompany, rankConnections, leadQuality, RELATIONSHIPS, LEAD_STATUSES } from "./lib/network.js";
 import { searchJobs, verifyPosting, SOURCE_INFO, classifyType, flagsFor } from "./lib/jobs.js";
 import { parseUpload, resumeToDocx, coverLetterToDocx, resumeToText } from "./lib/files.js";
-import { tasks, aiStatus, requireAi } from "./lib/ai.js";
+import { tasks, aiStatus, requireAi, listLocalModels } from "./lib/ai.js";
 import { evaluateWithEvidence } from "./lib/evaluate.js";
 
 loadDotEnv();
@@ -22,7 +22,7 @@ const PORT = Number(process.env.PORT) || 5317;
 const HOST = process.env.HOST || "127.0.0.1";
 const MAX_BODY = 25 * 1024 * 1024;
 const COMPANY_TTL = 14 * 86400000;
-const SECRET_KEYS = ["anthropicApiKey", "deepseekApiKey", "adzunaAppKey", "rapidApiKey", "usajobsKey"];
+const SECRET_KEYS = ["anthropicApiKey", "deepseekApiKey", "localApiKey", "adzunaAppKey", "rapidApiKey", "usajobsKey"];
 
 // ---------- Seed data ----------
 
@@ -76,7 +76,7 @@ function publicSettings() {
 function saveSettings(incoming = {}) {
   const saved = read("settings", {}) || {};
   const next = { ...saved };
-  const allowed = ["aiProvider", "anthropicApiKey", "deepseekApiKey", "deepseekModel", "model", "adzunaAppId", "adzunaAppKey", "adzunaCountry", "rapidApiKey", "usajobsKey", "usajobsEmail", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks"];
+  const allowed = ["aiProvider", "anthropicApiKey", "deepseekApiKey", "deepseekModel", "localBaseUrl", "localModel", "localApiKey", "model", "adzunaAppId", "adzunaAppKey", "adzunaCountry", "rapidApiKey", "usajobsKey", "usajobsEmail", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks"];
   for (const k of allowed) {
     if (!(k in incoming)) continue;
     let v = incoming[k];
@@ -305,6 +305,13 @@ route("GET", /^\/api\/status$/, () => {
   };
 });
 
+route("POST", /^\/api\/local\/models$/, async (req, m, body) => {
+  const s = settings();
+  // An unchanged (masked) key from the form means "use the saved one".
+  const key = typeof body.apiKey === "string" && !body.apiKey.includes("••") ? body.apiKey : s.localApiKey;
+  return listLocalModels(body.baseUrl || s.localBaseUrl, key);
+});
+
 route("GET", /^\/api\/sources$/, () => ({ sources: sourcesStatus() }));
 
 route("GET", /^\/api\/state\/([\w-]+)$/, (req, m) => {
@@ -352,7 +359,7 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
     if (!r) throw fail(400, "Add a resume first (Resumes tab).", "NO_RESUME");
     input.resume = r;
   }
-  if (["evaluate", "tailor", "coverLetter", "interviewPrep", "referralPlan"].includes(name) && !input.job) throw fail(400, "Paste or pick a job first.", "NO_JOB");
+  if (["evaluate", "tailor", "coverLetter", "interviewPrep", "referralPlan", "findReferrers", "referralMessages"].includes(name) && !input.job) throw fail(400, "Paste or pick a job first.", "NO_JOB");
 
   if (name === "companyResearch") {
     if (!input.company) throw fail(400, "Which company?");
@@ -378,6 +385,28 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
       const known = [...leads.map((l) => `${l.name}, ${l.title || "?"} (${l.relationship || "lead"}; status: ${l.status})`), ...conns.map((c) => `${c.name}, ${c.position || "?"} (LinkedIn connection)`)];
       if (known.length) input.options = { ...(input.options || {}), connections: `${input.options?.connections || ""}\n\nPeople they already know at ${co.name} (use these by name before suggesting strangers):\n- ${[...new Set(known)].join("\n- ")}`.trim() };
     }
+  }
+
+  if (name === "findReferrers") {
+    if (!input.job?.company) throw fail(400, "Add the company first.", "NO_JOB");
+    const r = await fn(input);
+    const all = Array.isArray(r.data?.people) ? r.data.people : [];
+    const kept = keepSourced(all, r.sources || []);
+    r.data = { people: kept, notes: r.data?.notes || "", dropped: all.length - kept.length };
+    return r;
+  }
+
+  if (name === "referralMessages") {
+    const store = read("leads", { items: [] }) || { items: [] };
+    const chosen = (body.leadIds || []).slice(0, 12).map((id) => store.items.find((l) => l.id === id)).filter(Boolean);
+    if (!chosen.length) throw fail(400, "Pick at least one person first.", "NO_LEADS");
+    // First name, title and company only; no surnames, emails or profile links leave this computer.
+    const people = chosen.map((l) => ({ id: l.id, firstName: String(l.name).split(" ")[0], title: l.title, company: l.company, relationship: l.relationship, howKnow: l.howKnow, notes: (l.notes || "").slice(0, 300), status: l.status, history: (l.interactions || []).slice(0, 3).map((i) => `${i.at} ${i.type}`).join("; ") }));
+    const result = await fn({ profile: input.profile, job: input.job, people, resume: activeResume() });
+    const have = new Set(people.map((p) => p.id));
+    result.data.messages = (result.data.messages || []).filter((m) => have.has(m.id));
+    for (const m of result.data.messages) m.aiTells = findAiTells(m.text || "");
+    return result;
   }
 
   if (name === "rankConnections") {
@@ -457,6 +486,14 @@ route("POST", /^\/api\/network\/import$/, (req, m, body) => {
   if (!items.length) throw fail(400, "No connections found in that file.");
   write("connections", { importedAt: new Date().toISOString(), items, ai: null });
   return { count: items.length, skipped };
+});
+
+route("POST", /^\/api\/network\/referral-candidates$/, (req, m, body) => {
+  const company = String(body.job?.company || "").trim();
+  if (!company) throw fail(400, "Add the company first (pick a job, or type the company name).", "NO_JOB");
+  const n = networkInputs({ job: { ...body.job, company } });
+  const ctx = contextFrom(n);
+  return referralCandidates({ company, ctx, connections: n.connections, leads: n.leadsStore.items || [], dismissed: n.leadsStore.dismissed || [], focus: n.focus });
 });
 
 route("POST", /^\/api\/network\/overview$/, (req, m, body) => {

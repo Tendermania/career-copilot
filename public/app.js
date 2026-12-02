@@ -144,7 +144,7 @@ function loadingHTML(key, p) {
 
 function errorHTML(e) {
   if (e.code === "NO_API_KEY") {
-    return `<div class="notice info"><div class="grow"><b>This needs an AI key (${esc(S.status.ai?.label || "Claude")}).</b><br>AI features use your own key, from Claude or DeepSeek. Everything else (ATS check, job search, tracker) works without one.</div><a class="btn small primary" href="#/settings">Add key</a></div>`;
+    return `<div class="notice info"><div class="grow"><b>${S.status.ai?.local ? "Local AI isn't set up yet." : `This needs an AI key (${esc(S.status.ai?.label || "Claude")}).`}</b><br>AI features use your own key (Claude or DeepSeek) or an AI running on this computer. Everything else (ATS check, job search, tracker) works without one.</div><a class="btn small primary" href="#/settings">${S.status.ai?.local ? "Set up" : "Add key"}</a></div>`;
   }
   if (e.code === "NO_WEB_SEARCH") return `<div class="notice info"><div class="grow">${esc(e.message)}</div><a class="btn small" href="#/settings">Settings</a></div>`;
   if (e.code === "NO_RESUME") return `<div class="notice info"><div class="grow">${esc(e.message)}</div><a class="btn small" href="#/resumes">Go to Resumes</a></div>`;
@@ -539,7 +539,7 @@ function renderNav() {
   const fp = $("#focusPill");
   fp.innerHTML = (S.profile.focuses || []).map((f) => `<option value="${esc(f.id)}" ${f.id === activeFocus().id ? "selected" : ""}>${esc(f.label)}</option>`).join("");
 }
-const BUSY_MAP = { evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], networking: ["referral", "outreach", "leadplan", "netplan", "rankconn"], cover: ["cover", "humanize"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
+const BUSY_MAP = { evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], networking: ["referral", "outreach", "leadplan", "netplan", "rankconn", "referrers", "refmsgs"], cover: ["cover", "humanize"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
 function updateNavBusy() {
   for (const el of $$("[data-busy]")) el.hidden = !(BUSY_MAP[el.dataset.busy] || []).some((k) => S.pending[k]);
 }
@@ -608,7 +608,7 @@ view("dashboard", "Dashboard", (main) => {
   for (const t of interviewing.slice(0, 2)) actions.push([`Prep for your ${t.company} interview.`, "#/interview", "Interview prep"]);
 
   main.innerHTML = `${pageHead(p.name ? `Hi ${p.name.split(" ")[0]}` : "Welcome", `Focus: <b>${esc(f.label)}</b> · ${esc((f.roles || []).slice(0, 3).join(", "))}`)}
-  ${!S.status.aiReady ? `<div class="notice info" style="margin-bottom:14px"><div class="grow"><b>Running without AI.</b> ATS checks, job search, saving jobs and the tracker all work now. Add a Claude or DeepSeek key in Settings for evaluation, tailoring, cover letters and outreach.</div><a class="btn small primary" href="#/settings">Add key</a></div>` : ""}
+  ${!S.status.aiReady ? `<div class="notice info" style="margin-bottom:14px"><div class="grow"><b>Running without AI.</b> ATS checks, job search, saving jobs and the tracker all work now. Add a Claude or DeepSeek key, or connect an AI running on this computer, in Settings for evaluation, tailoring, cover letters and outreach.</div><a class="btn small primary" href="#/settings">Add key</a></div>` : ""}
   <div class="grid cols-4">
     <div class="card"><div class="stat">${items.filter((t) => ["applied", "interviewing"].includes(t.status)).length}</div><div class="stat-label">Active applications</div></div>
     <div class="card"><div class="stat" style="color:${due.length ? "var(--bad)" : "inherit"}">${due.length}</div><div class="stat-label">Follow-ups due</div></div>
@@ -1845,7 +1845,7 @@ slots.leadplan = { render: () => "" };
 
 // ----- LinkedIn connections -----
 function leadFromConnection(c) {
-  const ai = S.net.ai?.byId?.[c.id];
+  const ai = S.net?.ai?.byId?.[c.id];
   return addLead({
     name: c.name, title: c.position, company: c.company, url: c.url, email: c.email, relationship: "LinkedIn connection", source: "linkedin",
     howKnow: c.connectedOn ? `Connected on LinkedIn since ${fmtDate(c.connectedOn)}` : "LinkedIn connection",
@@ -2020,7 +2020,7 @@ slots.netplan = {
   },
 };
 
-const NET_TABS = [["leads", "Leads"], ["connections", "LinkedIn connections"], ["companies", "Company map"], ["strategy", "My plan"], ["referral", "Referral plan for a job"], ["outreach", "Outreach messages"]];
+const NET_TABS = [["leads", "Leads"], ["connections", "LinkedIn connections"], ["companies", "Company map"], ["strategy", "My plan"], ["referral", "Get a referral"], ["outreach", "Outreach messages"]];
 
 view("networking", "Networking", (main) => {
   const tab = NET_TABS.some(([t]) => t === S.ui.netTab) ? S.ui.netTab : "leads";
@@ -2041,11 +2041,7 @@ view("networking", "Networking", (main) => {
     strategy: () => `<div class="split"><div class="card"><h2>Plan across all your leads</h2><p class="small muted">Looks at every lead, the jobs you've tracked and where you have no contact yet, then lays out what to do this week, the path into each company, and which leads to stop chasing.</p>
       <p class="small">${S.leads.items.length} lead${S.leads.items.length === 1 ? "" : "s"} · ${S.tracker.items.length} tracked job${S.tracker.items.length === 1 ? "" : "s"}</p>
       <button class="btn primary" id="netPlanRun"><span class="ai-dot"></span>${S.leads.plan ? "Rebuild my plan" : "Build my networking plan"}</button></div><div>${slotHTML("netplan")}</div></div>`,
-    referral: () => `<div class="split"><div class="card"><h2>For which job?</h2>${jobPickerHTML("net", { compact: true })}
-      <div class="field"><label>Other people or links you have <span class="hint">schools, past employers, clients, communities</span></label><textarea id="netConn" placeholder="SCAD 2019; worked with Jen at Northwind; member of Motion Design Slack">${esc(S.ui.netConn || "")}</textarea></div>
-      <p class="small muted">Leads and LinkedIn connections you have at this company are included automatically.</p>
-      <button class="btn primary" id="planRun"><span class="ai-dot"></span>Build my referral plan</button></div>
-    <div>${slotHTML("referral")}</div></div>`,
+    referral: () => referralTabHTML(),
     outreach: () => `<div class="split"><div class="card"><h2>Message</h2>
       ${outLead ? `<div class="notice info small" style="margin-bottom:10px"><div class="grow">Writing to your lead <b>${esc(outLead.name)}</b>. Their details are filled in below.</div><button class="btn small ghost" id="oClearLead">Clear</button></div>` : ""}
       <div class="grid cols-2"><div class="field"><label>Channel</label><select id="oChannel">${CHANNELS.map(([c]) => `<option ${o.channel === c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
@@ -2058,7 +2054,7 @@ view("networking", "Networking", (main) => {
     <div>${slotHTML("outreach")}</div></div>`,
   }[tab]();
   main.innerHTML = head + body;
-  main.addEventListener("click", (e) => { const b = e.target.closest("[data-nt]"); if (b) { S.ui.netTab = b.dataset.nt; rerender(); } });
+  main.addEventListener("click", (e) => { const b = e.target.closest("[data-nt]"); if (b) { e.preventDefault(); S.ui.netTab = b.dataset.nt; rerender(); } });
   if (tab === "leads") bindLeadsTab(main);
   if (tab === "connections") bindConnectionsTab(main);
   if (tab === "companies") bindCompaniesTab(main);
@@ -2069,14 +2065,7 @@ view("networking", "Networking", (main) => {
       onDone: (r) => { r.data.at = new Date().toISOString(); S.leads.plan = r.data; save("leads"); },
     }));
   }
-  if (tab === "referral") {
-    bindJobPicker(main);
-    $("#netConn").addEventListener("input", (e) => (S.ui.netConn = e.target.value));
-    $("#planRun").addEventListener("click", () => {
-      if (!hasJob() && !S.ui.job.company) return toast("Add the job (or at least the company) first.", "bad");
-      runAI("referral", "referralPlan", { job: jobForAI(), options: { connections: S.ui.netConn } }, { label: "Planning who to reach and how…", expect: 60 });
-    });
-  }
+  if (tab === "referral") bindReferralTab(main);
   if (tab === "outreach") {
     const map = { oChannel: "channel", oStage: "stage", oRecipient: "recipient", oContext: "context", oGoal: "goal", oCompany: "company", oJob: "jobTitle" };
     main.addEventListener("input", (e) => { if (map[e.target.id]) o[map[e.target.id]] = e.target.value; });
@@ -2085,6 +2074,192 @@ view("networking", "Networking", (main) => {
     $("#oRun").addEventListener("click", () => runAI("outreach", "outreach", { options: { ...o } }, { label: "Drafting messages in your voice…", expect: 30, onDone: () => (S.ui.outreachChannel = o.channel) }));
   }
 });
+
+// ----- Get a referral: find people, pick them, draft every message at once -----
+const refKey = { conn: (c) => `c:${c.id}`, lead: (l) => `l:${l.id}`, web: (i) => `w:${i}` };
+const refSel = () => (S.ui.refSel ||= new Set());
+
+function referralRowHTML(key, { name, title, line, tags = [], reasons = "", url = "", isLead = false, score = null, extra = "" }) {
+  const checked = refSel().has(key);
+  return `<li class="ref-row"><label class="ref-check"><input type="checkbox" data-sel="${esc(key)}" ${checked ? "checked" : ""} aria-label="Select ${esc(name)}"></label>
+    ${score != null ? scoreRing(score, true) : ""}
+    <div class="grow"><b>${esc(name)}</b>${url ? ` <a class="small" href="${esc(url)}" target="_blank" rel="noopener" aria-label="Open page">↗</a>` : ""}${isLead ? ` <span class="badge good">Lead ✓</span>` : ""}
+      <div class="small">${esc(line || title || "")}</div>
+      ${tags.length ? `<div class="row" style="gap:6px;margin-top:4px">${tags.map((t) => `<span class="badge ${t === "target company" ? "good" : "info"}">${esc(t)}</span>`).join("")}</div>` : ""}
+      ${reasons ? `<div class="small muted" style="margin-top:4px">${esc(reasons)}</div>` : ""}${extra}</div></li>`;
+}
+
+function referralResultsHTML() {
+  const f = S.ui.refFind;
+  if (!f) return `<div class="card empty">Pick a job and press <b>Find people who can refer me</b>. You'll see your own connections at the company first, then (with Claude) people in your field who work there.</div>`;
+  const connRows = f.atCompany.map((c) => referralRowHTML(refKey.conn(c), { name: c.name, title: c.position, line: [c.position, c.company].filter(Boolean).join(" · "), tags: c.tags, reasons: c.reasons.join(" · "), url: c.url, isLead: c.isLead, score: c.score }));
+  const leadRows = f.leads.map((l) => referralRowHTML(refKey.lead(l), { name: l.name, line: [l.title, l.company].filter(Boolean).join(" · "), tags: [l.relationship].filter(Boolean), reasons: `${LEAD_STATUS_LABEL[l.status] || l.status} · ${(l.quality?.reasons || []).slice(0, 2).join(" · ")}`, url: l.url, isLead: true, score: l.quality?.score ?? 0 }));
+  const elseRows = f.elsewhere.map((c) => referralRowHTML(refKey.conn(c), { name: c.name, line: [c.position, c.company].filter(Boolean).join(" · "), tags: c.tags, reasons: "Works in your field. May know someone at " + f.company + ".", url: c.url, isLead: c.isLead, score: c.score }));
+  return `<div class="card"><div class="card-head"><h2>Your connections at ${esc(f.company)}</h2><span class="spacer"></span><button class="btn small" id="refPickBest">Select the best 5</button></div>
+      ${!S.net?.importedAt && !f.atCompany.length ? `<p class="small muted">You haven't imported your LinkedIn connections yet, so this can't check them. <a href="#" data-nt="connections">Import them</a> (one file, takes a minute).</p>` : ""}
+      ${connRows.length ? `<ul class="list">${connRows.join("")}</ul>` : `<p class="muted small" style="margin:0">${S.net?.importedAt ? `None of your imported connections list ${esc(f.company)} as their company.` : "Nothing yet."}</p>`}</div>
+    ${leadRows.length ? `<div class="card" style="margin-top:14px"><h2>Leads you already have here</h2><ul class="list">${leadRows.join("")}</ul></div>` : ""}
+    <div style="margin-top:14px">${slotHTML("referrers")}</div>
+    ${elseRows.length ? `<div class="card" style="margin-top:14px"><h2>People in your field who may know someone there</h2><p class="small muted" style="margin-top:0">Not at ${esc(f.company)}, but in your line of work. A message asking whether they know anyone there is a low-pressure start.</p><ul class="list">${elseRows.join("")}</ul></div>` : ""}
+    <div class="card" style="margin-top:14px"><h2>Look for more yourself</h2><p class="small muted" style="margin-top:0">These open LinkedIn or Google with the search already filled in.</p><div class="row">${f.links.map((l) => `<a class="btn small" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)} ↗</a>`).join("")}</div></div>`;
+}
+
+function referralTabHTML() {
+  const web = S.status.ai?.webSearch && S.status.aiReady;
+  return `<div class="split"><div class="stack"><div class="card"><h2>1. Which job?</h2>${jobPickerHTML("net", { compact: true })}
+      ${web ? `<label class="check"><input type="checkbox" id="refWeb" ${S.ui.refWeb === false ? "" : "checked"}>Also search the web for people in my field who work there <span class="hint">(AI, uses Claude's web search)</span></label>` : `<p class="small muted">Web search for people is off with ${esc(S.status.ai?.label || "this AI")}${S.status.aiReady ? "" : " (no AI connected yet)"}. Your connections, leads and search links still work.</p>`}
+      <div class="row" style="margin-top:8px"><button class="btn primary" id="refFind">Find people who can refer me</button></div>
+      <p class="small muted" style="margin-bottom:0">Step 2: tick the people you want. Step 3: draft all their messages at once. You copy and send each one yourself; nothing is sent for you.</p></div>
+      <div class="card"><h2>Or get the full plan</h2><p class="small muted" style="margin-top:0">A written plan for this job: who to target, searches, communities, a timeline.</p>
+        <div class="field"><label>Other people or links you have <span class="hint">schools, past employers, communities</span></label><textarea id="netConn" placeholder="SCAD 2019; worked with Jen at Northwind; member of Motion Design Slack">${esc(S.ui.netConn || "")}</textarea></div>
+        <button class="btn" id="planRun"><span class="ai-dot"></span>Build my referral plan</button></div></div>
+    <div id="refResults">${referralResultsHTML()}</div></div>
+    <div class="card ref-bar" id="refBar" ${S.ui.refFind || S.results.referrers ? "" : "hidden"}><span id="refCount"></span><span class="grow"></span><button class="btn small" id="refAddLeads">Add as leads</button><button class="btn primary" id="refDraft"><span class="ai-dot"></span>Draft messages for selected</button></div>
+    <div style="margin-top:14px">${slotHTML("refmsgs")}</div>
+    <div style="margin-top:14px">${slotHTML("referral")}</div>`;
+}
+
+function refSelected() {
+  const f = S.ui.refFind || { atCompany: [], leads: [], elsewhere: [] };
+  const web = S.results.referrers?.data?.people || [];
+  const out = [];
+  for (const key of refSel()) {
+    const [kind, id] = [key.slice(0, 1), key.slice(2)];
+    if (kind === "c") { const c = [...f.atCompany, ...f.elsewhere].find((x) => x.id === id); if (c) out.push({ key, type: "conn", c }); }
+    if (kind === "l") { const l = S.leads.items.find((x) => x.id === id); if (l) out.push({ key, type: "lead", l }); }
+    if (kind === "w") { const w = web[Number(id)]; if (w) out.push({ key, type: "web", w }); }
+  }
+  return out;
+}
+
+// Make sure each ticked person is a lead (so history and reminders work), and return the lead ids.
+function refEnsureLeads(selected) {
+  const company = S.ui.refFind?.company || S.ui.job.company || "";
+  return selected.map((x) => {
+    if (x.type === "lead") return x.l;
+    if (x.type === "conn") return leadFromConnection(x.c);
+    const w = x.w;
+    return addLead({ name: w.name, title: w.title, company: w.company || company, url: w.url, relationship: "Cold (no link yet)", source: "referral finder", howKnow: "Found on a public page", notes: [w.whyRelevant, w.url && `Found at: ${w.url}`].filter(Boolean).join("\n") });
+  });
+}
+
+function updateRefBar() {
+  const n = refSel().size;
+  const el = $("#refCount");
+  if (el) el.textContent = n ? `${n} selected` : "Tick the people you want to contact";
+  for (const id of ["refDraft", "refAddLeads"]) { const b = $(`#${id}`); if (b) b.disabled = !n; }
+}
+
+function bindReferralTab(main) {
+  bindJobPicker(main);
+  $("#netConn")?.addEventListener("input", (e) => (S.ui.netConn = e.target.value));
+  $("#planRun").addEventListener("click", () => {
+    if (!hasJob() && !S.ui.job.company) return toast("Add the job (or at least the company) first.", "bad");
+    runAI("referral", "referralPlan", { job: jobForAI(), options: { connections: S.ui.netConn } }, { label: "Planning who to reach and how…", expect: 60 });
+  });
+  $("#refWeb")?.addEventListener("change", (e) => (S.ui.refWeb = e.target.checked));
+  $("#refFind").addEventListener("click", async () => {
+    const j = S.ui.job;
+    if (!j.company) return toast("Add the company first.", "bad");
+    try {
+      S.ui.refFind = await api("POST", "/api/network/referral-candidates", { job: { id: j.id, title: j.title, company: j.company } });
+    } catch (e) { return toast(e.message, "bad"); }
+    S.ui.refSel = new Set();
+    delete S.results.referrers; delete S.errors.referrers;
+    if ($("#refWeb")?.checked !== false && S.status.ai?.webSearch && S.status.aiReady) {
+      runAI("referrers", "findReferrers", { job: jobForAI() }, { label: `Searching the web for people in your field at ${j.company}…`, expect: 75, onDone: () => { if (currentRoute().id === "networking") updateRefBar(); } });
+    }
+    rerender();
+  });
+  main.addEventListener("change", (e) => {
+    const k = e.target.dataset?.sel;
+    if (k == null) return;
+    e.target.checked ? refSel().add(k) : refSel().delete(k);
+    updateRefBar();
+  });
+  main.addEventListener("click", (e) => {
+    if (e.target.id === "refPickBest") {
+      refSel().clear();
+      for (const c of (S.ui.refFind?.atCompany || []).slice(0, 5)) refSel().add(refKey.conn(c));
+      $$("[data-sel]", main).forEach((el) => (el.checked = refSel().has(el.dataset.sel)));
+      updateRefBar();
+    }
+  });
+  $("#refAddLeads").addEventListener("click", async () => {
+    const sel = refSelected();
+    if (!sel.length) return;
+    const before = S.leads.items.length;
+    refEnsureLeads(sel);
+    await commitLeads({ redraw: false });
+    toast(`${S.leads.items.length - before || sel.length} added to your leads`);
+    rerender();
+  });
+  $("#refDraft").addEventListener("click", async () => {
+    let sel = refSelected();
+    if (!sel.length) return;
+    if (sel.length > 10) { toast("Drafting the first 10. Do the rest in a second round.", ""); sel = sel.slice(0, 10); }
+    if (!S.status.aiReady) { runAI("refmsgs", "referralMessages", {}); return; }
+    const leads = refEnsureLeads(sel);
+    await commitLeads({ redraw: false });
+    S.ui.refLeadIds = leads.map((l) => l.id);
+    S.ui.refSent = new Set();
+    runAI("refmsgs", "referralMessages", { job: jobForAI(), leadIds: S.ui.refLeadIds }, { label: `Writing ${leads.length} message${leads.length > 1 ? "s" : ""}, each different and in your voice…`, expect: 60 });
+    setTimeout(() => $("[data-slot='refmsgs']")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  });
+  updateRefBar();
+}
+
+slots.referrers = {
+  render: (r) => {
+    const d = r.data;
+    const rows = (d.people || []).map((w, i) => referralRowHTML(refKey.web(i), { name: w.name, line: [w.title, w.company].filter(Boolean).join(" · "), tags: [w.role, w.source].filter(Boolean), reasons: w.whyRelevant, url: w.url }));
+    return `<div class="card"><h2>People in your field at ${esc(S.ui.refFind?.company || S.ui.job.company)} <span class="badge accent">web search</span></h2>
+      <p class="small muted" style="margin-top:0">Found on public pages. Open the link to confirm they still work there before you write. Each is shown with the page where they were found.</p>
+      ${rows.length ? `<ul class="list">${rows.join("")}</ul>` : `<p class="muted small">No one turned up on public pages.${d.notes ? ` ${esc(d.notes)}` : ""} Try the search buttons below.</p>`}
+      ${d.dropped ? `<p class="small muted">${d.dropped} suggestion${d.dropped > 1 ? "s were" : " was"} left out because the AI couldn't point to a real page for ${d.dropped > 1 ? "them" : "them"}.</p>` : ""}
+      ${rows.length && d.notes ? `<p class="small muted">${esc(d.notes)}</p>` : ""}${sourcesHTML(r.sources)}</div>`;
+  },
+  bind: () => updateRefBar(),
+};
+
+slots.refmsgs = {
+  render: (r) => {
+    const msgs = r.data.messages || [];
+    const ASK = { "rapport first": "badge", "ask for advice": "badge info", "ask for referral": "badge accent" };
+    return `<div class="card"><div class="card-head"><h2>Your messages (${msgs.length})</h2><span class="spacer"></span><span class="small muted">Edit, copy, send it yourself, then press “I sent this”.</span></div>
+      <ul class="list">${msgs.map((m, i) => {
+        const l = S.leads.items.find((x) => x.id === m.id);
+        if (!l) return "";
+        const sent = S.ui.refSent?.has(m.id);
+        return `<li data-rm="${esc(m.id)}"><div class="row"><b>${esc(l.name)}</b><span class="small muted grow">${esc([l.title, l.company].filter(Boolean).join(" · "))}</span><span class="${ASK[m.askLevel] || "badge"}">${esc(m.askLevel)}</span><span class="badge">${esc(m.channel)}</span></div>
+          <div class="small muted" style="margin:4px 0">${esc(m.why)}</div>
+          ${counted(`id="rm${i}" data-rmi="${i}"`, m.text, channelLimit(m.channel))}
+          <div class="row end"><span class="small muted grow" data-rmtells="${i}">${m.aiTells?.length ? `Sounds generic: ${esc(m.aiTells.join(", "))}` : ""}</span>${l.url ? `<a class="btn small" href="${esc(l.url)}" target="_blank" rel="noopener">Open profile ↗</a>` : ""}<button class="btn small" data-copy-from="#rm${i}">Copy</button>${sent ? `<span class="badge good">Sent ✓ · follow-up ${fmtDate(l.nextActionAt)}</span>` : `<button class="btn small primary" data-rmsent="${i}">I sent this</button>`}</div></li>`;
+      }).join("")}</ul></div>`;
+  },
+  bind: (el, r) => {
+    el.addEventListener("input", (e) => {
+      const i = e.target.dataset?.rmi;
+      if (i == null) return;
+      r.data.messages[+i].text = e.target.value;
+      const t = tellsIn(e.target.value);
+      const tell = $(`[data-rmtells="${i}"]`, el);
+      if (tell) tell.textContent = t.length ? `Sounds generic: ${t.join(", ")}` : "";
+    });
+    el.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-rmsent]");
+      if (!b) return;
+      const m = r.data.messages[+b.dataset.rmsent];
+      const lead = S.leads.items.find((x) => x.id === m.id);
+      if (!lead) return;
+      logInteraction(lead, { type: "sent", note: `${m.channel}: ${String(m.text).slice(0, 160)}` });
+      (S.ui.refSent ||= new Set()).add(m.id);
+      await commitLeads({ redraw: false });
+      refreshSlot("refmsgs");
+      toast(`Logged. Follow-up with ${lead.name.split(" ")[0]} set for ${fmtDate(lead.nextActionAt)}.`);
+    });
+  },
+};
 
 slots.referral = {
   render: (r) => {
@@ -2466,13 +2641,21 @@ view("settings", "Settings", async (main) => {
   <form id="setForm" class="stack" autocomplete="off">
     <div class="card"><h2>AI provider</h2>
       <p class="small muted">Used for evaluation, tailoring, resume structuring, cover letters, outreach, lead assessment, networking plans and interview prep. Billed to your own account with that provider.</p>
-      <div class="seg" role="radiogroup" aria-label="AI provider" style="margin-bottom:12px">${[["claude", "Claude (Anthropic)"], ["deepseek", "DeepSeek"]].map(([v, l]) => `<label><input type="radio" name="aiProvider" value="${v}" ${(s.aiProvider || "claude") === v ? "checked" : ""}>${l}</label>`).join("")}</div>
+      <div class="seg" role="radiogroup" aria-label="AI provider" style="margin-bottom:12px">${[["claude", "Claude (Anthropic)"], ["deepseek", "DeepSeek"], ["local", "Local AI (this computer)"]].map(([v, l]) => `<label><input type="radio" name="aiProvider" value="${v}" ${(s.aiProvider || "claude") === v ? "checked" : ""}>${l}</label>`).join("")}</div>
       <div data-prov="claude" ${(s.aiProvider || "claude") === "claude" ? "" : "hidden"}>
         ${keyField("anthropicApiKey", "Anthropic API key", "", "https://console.anthropic.com/settings/keys")}
         <div class="field"><label>Model</label><input type="text" name="model" value="${esc(s.model)}" list="models" style="max-width:320px"><datalist id="models"><option value="claude-opus-5-5"><option value="claude-sonnet-5-5"><option value="claude-haiku-5-5"></datalist><div class="hint">Default claude-opus-5-5 (best writing and judgment). Sonnet is cheaper and faster.</div></div>
         <label class="check"><input type="checkbox" name="useFallbacks" ${s.useFallbacks ? "checked" : ""}>Server-side fallbacks</label>
         <div class="hint">On by default. If the model declines a request, Anthropic retries it on a fallback model so you still get an answer. Turn off to only ever use the model above.</div>
         <p class="small muted" style="margin-top:8px">Claude can search the web, so Company check and the AI web job search work with it.</p>
+      </div>
+      <div data-prov="local" ${s.aiProvider === "local" ? "" : "hidden"}>
+        <p class="small muted" style="margin-top:0">Run an AI on your own computer with a free program like <b>Ollama</b> or <b>LM Studio</b>. Those programs offer a small local server, so this is still an “API”, but it runs on your machine: no account, no key, no cost per use, and your resume never leaves the computer.</p>
+        <div class="row" style="margin-bottom:8px"><span class="small muted">Quick fill:</span><button type="button" class="btn small" data-preset="http://localhost:11434/v1">Ollama</button><button type="button" class="btn small" data-preset="http://localhost:1234/v1">LM Studio</button><button type="button" class="btn small" data-preset="http://localhost:8080/v1">llama.cpp</button><button type="button" class="btn small" data-preset="http://localhost:1337/v1">Jan</button></div>
+        <div class="field"><label>Server address</label><input type="text" name="localBaseUrl" value="${esc(s.localBaseUrl)}" placeholder="http://localhost:11434/v1"></div>
+        <div class="field"><label>Model</label><div class="row" style="flex-wrap:nowrap"><input type="text" name="localModel" value="${esc(s.localModel)}" list="localmodels" placeholder="llama3.1:8b" style="max-width:320px"><datalist id="localmodels"></datalist><button type="button" class="btn small" id="localTest">Test connection &amp; find models</button></div><div id="localStatus" class="small" style="margin-top:6px" role="status"></div></div>
+        ${keyField("localApiKey", "Key <span class='hint'>only if your server asks for one</span>", "")}
+        <div class="notice warn small"><div class="grow"><b>What to expect.</b> Small local models are slower and less careful than Claude. For evaluation and tailoring, use a 7B+ model (for example Llama 3.1 8B, Qwen 2.5 7B or bigger) and raise its <b>context length</b> to 16k or more (Ollama defaults to a small window that cuts off long resumes). Company check and AI web job search need web search, so they only work with Claude.</div></div>
       </div>
       <div data-prov="deepseek" ${s.aiProvider === "deepseek" ? "" : "hidden"}>
         ${keyField("deepseekApiKey", "DeepSeek API key", "", "https://platform.deepseek.com/api_keys")}
@@ -2501,8 +2684,8 @@ view("settings", "Settings", async (main) => {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), deepseekModel: fd.get("deepseekModel"), useFallbacks: !!fd.get("useFallbacks"), adzunaAppId: fd.get("adzunaAppId"), adzunaCountry: fd.get("adzunaCountry"), usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
-    for (const k of ["anthropicApiKey", "deepseekApiKey", "adzunaAppKey", "rapidApiKey", "usajobsKey"]) if (fd.get(k)) body[k] = fd.get(k);
+    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), deepseekModel: fd.get("deepseekModel"), localBaseUrl: fd.get("localBaseUrl"), localModel: fd.get("localModel"), useFallbacks: !!fd.get("useFallbacks"), adzunaAppId: fd.get("adzunaAppId"), adzunaCountry: fd.get("adzunaCountry"), usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
+    for (const k of ["anthropicApiKey", "deepseekApiKey", "localApiKey", "adzunaAppKey", "rapidApiKey", "usajobsKey"]) if (fd.get(k)) body[k] = fd.get(k);
     try {
       await api("PUT", "/api/state/settings", body);
       await refreshStatus();
@@ -2514,6 +2697,23 @@ view("settings", "Settings", async (main) => {
   main.addEventListener("click", async (e) => {
     const c = e.target.closest("[data-clear]");
     if (c && confirm("Remove this key?")) { await api("PUT", "/api/state/settings", { [c.dataset.clear]: "" }); await refreshStatus(); rerender(); }
+    const preset = e.target.closest("[data-preset]");
+    if (preset) { form.localBaseUrl.value = preset.dataset.preset; $("#localStatus").textContent = ""; }
+    if (e.target.id === "localTest") {
+      const out = $("#localStatus");
+      out.className = "small muted";
+      out.textContent = "Looking for your local AI…";
+      try {
+        const r = await api("POST", "/api/local/models", { baseUrl: form.localBaseUrl.value, apiKey: form.localApiKey?.value || "" });
+        $("#localmodels").innerHTML = r.models.map((m) => `<option value="${esc(m)}">`).join("");
+        if (!r.models.length) { out.className = "small"; out.style.color = "var(--warn)"; out.textContent = "Connected, but no models are installed yet. In Ollama, run: ollama pull llama3.1:8b"; }
+        else {
+          if (!form.localModel.value || !r.models.includes(form.localModel.value)) form.localModel.value = r.models[0];
+          out.style.color = "var(--good)";
+          out.textContent = `Connected. ${r.models.length} model${r.models.length > 1 ? "s" : ""} found: ${r.models.slice(0, 6).join(", ")}${r.models.length > 6 ? "…" : ""}. Save settings to use it.`;
+        }
+      } catch (err) { out.style.color = "var(--bad)"; out.textContent = err.message; }
+    }
     if (e.target.id === "resetBoards") { for (const k of ["greenhouse", "lever", "ashby"]) form[`${k}Boards`].value = (s.defaultBoards[k] || []).join("\n"); toast("Defaults filled in. Save to apply."); }
   });
   main.addEventListener("change", (e) => {

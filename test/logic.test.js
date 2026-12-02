@@ -155,3 +155,25 @@ test("posting filler is not offered as keywords", async () => {
   assert.ok(got.includes("brand campaigns"));
   assert.ok(got.some((p) => p.includes("motion design")));
 });
+
+import { referralCandidates, keepSourced, referralSearchLinks } from "../lib/network.js";
+
+test("referral finder: connections at the company, field contacts elsewhere, search links", () => {
+  const conns = parseConnections(CSV + "Zed,Moss,https://www.linkedin.com/in/zed,,Duolingo,Senior Motion Designer,01 Jun 2022\nIvy,Ng,https://www.linkedin.com/in/ivy,,Pixar,Motion Designer,01 Jun 2022\n").items;
+  const focusX = { roles: ["Motion Designer"], keywords: ["After Effects"] };
+  const ctx = buildContext({ focus: focusX, tracker });
+  const out = referralCandidates({ company: "Duolingo, Inc.", ctx, connections: conns, leads: [{ id: "l1", name: "Zed Moss", company: "Duolingo", relationship: "LinkedIn connection", status: "new" }], focus: focusX });
+  assert.deepEqual(out.atCompany.map((c) => c.name).sort(), ["Sam Lee", "Zed Moss"]);
+  assert.equal(out.atCompany[0].name, "Sam Lee", "the design lead comes before a peer");
+  assert.equal(out.atCompany.find((c) => c.name === "Zed Moss").isLead, true);
+  assert.deepEqual(out.elsewhere.map((c) => c.name), ["Ivy Ng"]);
+  assert.equal(out.leads.length, 1);
+  assert.ok(out.links.some((l) => /linkedin\.com\/search\/results\/people/.test(l.url) && /Duolingo/.test(decodeURIComponent(l.url))));
+  assert.equal(referralSearchLinks("Acme").length, 4);
+});
+
+test("people the AI found are kept only if their page was in the search results", () => {
+  const sources = [{ url: "https://acme.com/team/" }, { url: "https://example.com/talk?utm=1" }];
+  const people = [{ name: "A", url: "https://acme.com/team" }, { name: "B", url: "https://example.com/talk" }, { name: "C", url: "https://made-up.com/c" }, { name: "", url: "https://acme.com/team" }, { name: "D", url: "" }];
+  assert.deepEqual(keepSourced(people, sources).map((p) => p.name), ["A", "B"]);
+});
