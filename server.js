@@ -24,6 +24,8 @@ const MAX_BODY = 25 * 1024 * 1024;
 const COMPANY_TTL = 14 * 86400000;
 const SECRET_KEYS = ["anthropicApiKey", "deepseekApiKey", "localApiKey", "adzunaAppKey", "rapidApiKey", "usajobsKey"];
 
+const VERSION = "1.2.0";
+
 // ---------- Seed data ----------
 
 export const DEFAULT_FOCUS = {
@@ -301,7 +303,8 @@ route("GET", /^\/api\/status$/, () => {
     activeResumeId: r.activeId,
     sources: sourcesStatus(),
     aiTells: AI_TELLS,
-    version: "1.1.0",
+    version: VERSION,
+    build: typeof __BUILD__ !== "undefined" ? __BUILD__ : "from source",
   };
 });
 

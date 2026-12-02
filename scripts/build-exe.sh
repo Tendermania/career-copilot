@@ -31,7 +31,7 @@ mkdir -p "$WORK/tools"
 
 echo "Bundling the app into one file…"
 (cd "$ROOT" && "$WORK/tools/node_modules/.bin/esbuild" server.js --bundle --platform=node --format=cjs --target=node22 \
-  --define:import.meta.url=__importMetaUrl \
+  --define:import.meta.url=__importMetaUrl --define:__BUILD__="\"built $(date -u +%Y-%m-%d)\"" \
   --banner:js='const __importMetaUrl = require("node:url").pathToFileURL(__filename).href;' \
   --log-level=warning --outfile="$WORK/app.cjs")
 
