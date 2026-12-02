@@ -534,3 +534,17 @@ select:focus option:checked { background: var(--accent) linear-gradient(var(--ac
 /* Short page descriptions stay on one line on wide screens */
 .page-head p:has(.one-line) { max-width: none; }
 @media (min-width: 900px) { .one-line { white-space: nowrap; } }
+
+/* Resize grips and scrollbar corners: never the browser's light-gray square */
+*::-webkit-resizer, ::-webkit-scrollbar-corner { background-color: transparent; }
+*::-webkit-resizer { background-repeat: no-repeat; background-position: center; background-size: 10px 10px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M9 2 2 9M9 6 6 9' stroke='%236f7796' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E"); }
+* { scrollbar-color: color-mix(in srgb, var(--text) 24%, transparent) transparent; }
+@supports selector(::-webkit-scrollbar) { * { scrollbar-color: auto; } }
+
+/* More room between labels, fields and the text under buttons */
+label { margin-bottom: 8px; }
+.field { margin-bottom: 16px; }
+.row + p, .btn + p, .card .row + .small { margin-top: 14px; }
+.card h2 + .field, .card h2 + .job-picker, .card h2 + p + .field { margin-top: 14px; }
+.job-picker .grid + .field { margin-top: 4px; }
