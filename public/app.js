@@ -200,6 +200,7 @@ async function runAI(key, task, body, { label = "Claude is working…", expect =
     S.results[key] = r;
     delete S.pending[key];
     await onDone?.(r);
+    try { archiveResult(task, r, body); } catch (err) { console.warn("Couldn't archive result:", err); }
   } catch (e) {
     if (e.name !== "AbortError") S.errors[key] = e;
   } finally {
@@ -651,6 +652,8 @@ function saveDocument(type, title, data, jobRef = S.ui.job) {
 
 // ================= Router / navigation =================
 const ICONS = {
+  interests: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+  library: '<path d="M4 7l8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>',
   dashboard: '<path d="M4 13h6V4H4zm10 7h6V11h-6zM4 20h6v-4H4zm10-11h6V4h-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
   profile: '<circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   resumes: '<path d="M7 3h7l5 5v13H7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 3v5h5M10 13h6M10 17h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
@@ -666,10 +669,10 @@ const ICONS = {
 };
 const VIEWS = {};
 const NAV = [
-  ["Overview", ["dashboard", "profile", "resumes"]],
+  ["Overview", ["dashboard", "profile", "interests", "resumes"]],
   ["Apply", ["evaluate", "ats", "jobs", "companies"]],
   ["Reach out", ["networking", "cover", "interview"]],
-  ["Manage", ["tracker", "settings"]],
+  ["Manage", ["tracker", "library", "settings"]],
 ];
 function view(id, title, render) {
   VIEWS[id] = { id, title, render };
@@ -684,7 +687,7 @@ function renderNav() {
   fp.innerHTML = (S.profile.focuses || []).map((f) => `<option value="${esc(f.id)}" ${f.id === activeFocus().id ? "selected" : ""}>${esc(f.label)}</option>`).join("") + `<option value="__suggest">＋ Add a focus from my resume…</option>`;
   fp.closest("label").title = "Your active career focus. It sets your job-search roles, ATS keywords, AI writing context and the example text across the app. Switch it any time.";
 }
-const BUSY_MAP = { evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], networking: ["referral", "outreach"], cover: ["cover", "humanize"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
+const BUSY_MAP = { interests: ["angles", "voice"], evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], networking: ["referral", "outreach"], cover: ["cover", "humanize"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
 function updateNavBusy() {
   for (const el of $$("[data-busy]")) el.hidden = !(BUSY_MAP[el.dataset.busy] || []).some((k) => S.pending[k]);
 }
@@ -967,6 +970,161 @@ function structureResume(item) {
     },
   });
 }
+
+// ================= Interests & voice =================
+const POST_SOURCES = ["LinkedIn", "X / Twitter", "Reddit", "Instagram", "Discord / Slack", "Email", "Blog / newsletter", "Text / DM", "Journal", "Other"];
+const COVER_DEFAULTS = () => ({ tone: "warm and direct", length: "standard (250-350 words)", format: "letter", hook: "", recipient: "", notes: "" });
+const wordCount = (s) => String(s || "").trim().split(/\s+/).filter(Boolean).length;
+const VOICE_LISTS = [["rules", "Rules for writing as me"], ["signaturePhrases", "Words and phrases I really use"], ["avoid", "Things I never say"], ["values", "What I value"], ["topics", "Topics I come back to"]];
+
+view("interests", "Interests & Voice", (main) => {
+  const p = S.profile;
+  p.interests ||= [];
+  p.posts ||= [];
+  const idraft = S.ui.intDraft ||= { title: "", notes: "", tags: "" };
+  const pdraft = S.ui.postDraft ||= { source: "LinkedIn", text: "", multi: false };
+  const sel = S.ui.intSel ||= null; // null = all
+  const picked = (i) => sel == null || sel.includes(i.id);
+  const totalWords = p.posts.reduce((n, x) => n + wordCount(x.text), 0);
+  const g = p.voiceGuide;
+  main.innerHTML = `${pageHead("Interests & voice", "For applications that don't fit the usual mold. Put in what you care about and how you actually write; Claude turns the first into material for a specific job and uses the second so nothing sounds generic. Saved automatically.")}
+  <div class="split"><div class="stack">
+    <div class="card"><h2>Things I'm into</h2>
+      <p class="small muted">Hobbies, obsessions, side projects, odd skills, opinions, things you make for fun. They don't need to look like work. Claude only uses the ones that honestly connect to a job.</p>
+      <div class="field"><label>What <span class="hint">a short name</span></label><input type="text" id="intTitle" value="${esc(idraft.title)}" placeholder="e.g. Making tiny arcade games, 90s anime title sequences, restoring synths"></div>
+      <div class="field"><label>Details <span class="hint">what you do, how deep you go, anything you've made or learned</span></label><textarea id="intNotes" style="min-height:70px">${esc(idraft.notes)}</textarea></div>
+      <div class="field"><label>Tags <span class="hint">optional, comma separated</span></label><input type="text" id="intTags" value="${esc(idraft.tags)}" placeholder="games, music, hands-on"></div>
+      <div class="row"><button class="btn primary" id="intAdd">Add</button></div>
+      <div id="intList" style="margin-top:14px">${p.interests.length ? p.interests.map((i) => `<div class="card" style="margin-top:10px;background:var(--surface-2)" data-int="${esc(i.id)}">
+        <div class="row" style="flex-wrap:nowrap"><input type="text" data-ik="title" value="${esc(i.title)}" aria-label="Interest" style="font-weight:700" class="grow"><button class="btn small ghost danger" data-int-del="${esc(i.id)}">Delete</button></div>
+        <div class="field" style="margin-top:8px"><textarea data-ik="notes" style="min-height:56px" aria-label="Details">${esc(i.notes)}</textarea></div>
+        <div class="field" style="margin:0"><input type="text" data-ik="tags" value="${esc((i.tags || []).join(", "))}" placeholder="tags" aria-label="Tags"></div></div>`).join("") : `<p class="small muted">Nothing here yet.</p>`}</div>
+    </div>
+    <div class="card"><h2>Turn them into angles for a job</h2>
+      <p class="small muted">Pick a job and Claude finds the honest connections, writes a resume line, a cover-letter hook and a talking point for each, and suggests unconventional ways to apply (a spec piece, a teardown, a pitch).</p>
+      ${jobPickerHTML("int", { compact: true })}${resumePickerHTML()}
+      ${p.interests.length ? `<label>Use these interests</label><div class="checks" style="margin-bottom:12px">${p.interests.map((i) => `<label class="check"><input type="checkbox" data-isel="${esc(i.id)}" ${picked(i) ? "checked" : ""}>${esc(i.title)}</label>`).join("")}</div>` : `<div class="notice info small" style="margin-bottom:10px">Add an interest above first, or run it anyway and Claude will cautiously work from your profile.</div>`}
+      <button class="btn primary" id="angRun"><span class="ai-dot"></span>Find angles</button>
+      ${slotHTML("angles")}
+    </div>
+  </div><div class="stack">
+    <div class="card"><h2>My posts and writing</h2>
+      <p class="small muted">Paste things you've actually written: social posts, replies, emails to friends, journal entries, a newsletter. Claude learns how you write and talk, and what you value, and uses it in everything it drafts. The more real and casual, the better.</p>
+      <div class="grid cols-2"><div class="field"><label>Where from</label><select id="postSrc">${POST_SOURCES.map((x) => `<option ${pdraft.source === x ? "selected" : ""}>${x}</option>`).join("")}</select></div>
+      <div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" id="postMulti" ${pdraft.multi ? "checked" : ""}>Several posts, separated by a line with ---</label></div></div>
+      <div class="field"><label>Text</label><textarea id="postText" class="tall">${esc(pdraft.text)}</textarea></div>
+      <div class="row"><button class="btn primary" id="postAdd">Add to my writing</button><span class="small muted">${p.posts.length} saved · ${totalWords.toLocaleString()} words${totalWords < 600 ? " (about 1,000+ words gives the best read)" : ""}</span></div>
+      ${p.posts.length ? `<div id="postList" style="margin-top:12px">${p.posts.map((x) => `<details class="card" style="margin-top:8px;background:var(--surface-2)"><summary class="row" style="cursor:pointer;flex-wrap:nowrap"><span class="badge">${esc(x.source || "post")}</span><span class="grow small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.text.replace(/\s+/g, " ").slice(0, 110))}</span><span class="small muted">${wordCount(x.text)}w</span></summary>
+        <p class="small" style="white-space:pre-wrap">${esc(x.text)}</p><div class="row end"><button class="btn small ghost danger" data-post-del="${esc(x.id)}">Delete</button></div></details>`).join("")}</div>` : ""}
+    </div>
+    <div class="card"><div class="card-head"><h2>My voice and values</h2><span class="spacer"></span><button class="btn small primary" id="voiceRun" ${p.posts.length || p.voiceSamples ? "" : "disabled"}><span class="ai-dot"></span>${g ? "Re-analyze" : "Analyze my writing"}</button></div>
+      ${slotHTML("voice")}
+      ${g ? `<p class="small muted">${g.updatedAt ? `Updated ${esc(fmtDate(g.updatedAt))}. ` : ""}${esc(g.confidence || "")} Edit anything that doesn't sound like you; every draft follows this.</p>
+        <div class="field"><label>Summary</label><textarea data-vg="summary" style="min-height:90px">${esc(g.summary)}</textarea></div>
+        ${VOICE_LISTS.map(([k, label]) => `<div class="field"><label>${label} <span class="hint">one per line</span></label><textarea data-vg="${k}" data-kind="lines" style="min-height:70px">${esc((g[k] || []).join("\n"))}</textarea></div>`).join("")}`
+        : `<p class="small muted">Add some posts, then analyze. The result is a guide you can edit. It also uses the voice samples on your Profile page.</p>`}
+    </div>
+  </div></div>`;
+
+  bindJobPicker(main);
+  bindResumePicker(main);
+  const flush = () => save("profile");
+  main.addEventListener("input", (e) => {
+    const el = e.target;
+    if (el.id === "intTitle") idraft.title = el.value;
+    if (el.id === "intNotes") idraft.notes = el.value;
+    if (el.id === "intTags") idraft.tags = el.value;
+    if (el.id === "postText") pdraft.text = el.value;
+    const card = el.closest("[data-int]");
+    if (card && el.dataset.ik) {
+      const it = p.interests.find((x) => x.id === card.dataset.int);
+      if (it) { it[el.dataset.ik] = el.dataset.ik === "tags" ? el.value.split(",").map((x) => x.trim()).filter(Boolean) : el.value; flush(); }
+    }
+    if (el.dataset.vg) { p.voiceGuide[el.dataset.vg] = el.dataset.kind === "lines" ? lines(el.value) : el.value; flush(); }
+  });
+  main.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.id === "postSrc") pdraft.source = el.value;
+    if (el.id === "postMulti") pdraft.multi = el.checked;
+    if (el.dataset.isel) {
+      const all = p.interests.map((x) => x.id);
+      const cur = new Set(S.ui.intSel == null ? all : S.ui.intSel);
+      el.checked ? cur.add(el.dataset.isel) : cur.delete(el.dataset.isel);
+      S.ui.intSel = all.every((id) => cur.has(id)) ? null : [...cur];
+    }
+  });
+  main.addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.id === "intAdd") {
+      if (!idraft.title.trim()) return toast("Give it a short name first.", "bad");
+      p.interests.unshift({ id: uid(), title: idraft.title.trim(), notes: idraft.notes.trim(), tags: idraft.tags.split(",").map((x) => x.trim()).filter(Boolean), createdAt: new Date().toISOString() });
+      S.ui.intDraft = { title: "", notes: "", tags: "" };
+      save("profile"); rerender();
+    }
+    const di = t.closest("[data-int-del]");
+    if (di && confirm("Delete this interest?")) { p.interests = p.interests.filter((x) => x.id !== di.dataset.intDel); if (S.ui.intSel) S.ui.intSel = S.ui.intSel.filter((id) => id !== di.dataset.intDel); save("profile"); rerender(); }
+    if (t.id === "postAdd") {
+      const parts = pdraft.multi ? pdraft.text.split(/\n\s*-{3,}\s*\n/) : [pdraft.text];
+      const fresh = parts.map((x) => x.trim()).filter((x) => x.length > 15);
+      if (!fresh.length) return toast("Paste some text first (at least a sentence).", "bad");
+      for (const text of fresh.reverse()) p.posts.unshift({ id: uid(), source: pdraft.source, text: text.slice(0, 8000), createdAt: new Date().toISOString() });
+      S.ui.postDraft = { source: pdraft.source, text: "", multi: pdraft.multi };
+      save("profile"); toast(`Added ${fresh.length} post${fresh.length > 1 ? "s" : ""}`); rerender();
+    }
+    const dp = t.closest("[data-post-del]");
+    if (dp && confirm("Delete this post?")) { p.posts = p.posts.filter((x) => x.id !== dp.dataset.postDel); save("profile"); rerender(); }
+    if (t.closest("#voiceRun")) {
+      save("profile", true).then(() => runAI("voice", "voiceProfile", { posts: p.posts }, {
+        label: "Reading how you write…", expect: 40,
+        onDone: (r) => { p.voiceGuide = { ...r.data, updatedAt: new Date().toISOString() }; save("profile"); if (currentRoute().id === "interests") rerender(); },
+      }));
+    }
+    if (t.closest("#angRun")) {
+      if (!hasJob()) return toast("Paste the job description first.", "bad");
+      const use = p.interests.filter((i) => S.ui.intSel == null || S.ui.intSel.includes(i.id));
+      save("profile", true).then(() => runAI("angles", "interestAngles", { resume: resumeForAI(pickedResume()), job: jobForAI(), interests: use }, { label: "Finding the honest connections and ways in…", expect: 60 }));
+    }
+  });
+});
+
+slots.voice = {
+  render: (r) => `<div class="notice good small" style="margin:8px 0"><div class="grow"><b>Voice guide updated.</b> ${esc(r.data.confidence || "")}</div></div>`,
+};
+
+slots.angles = {
+  render: (r) => {
+    const d = r.data;
+    const rel = (x) => `<span class="badge ${x === "strong" ? "good" : x === "moderate" ? "info" : "warn"}">${esc(x)}</span>`;
+    return `<hr><p>${esc(d.summary)}</p>
+    ${d.connections.length ? `<h4>Your interests, converted</h4>${d.connections.map((c, i) => `<div class="card" style="margin-top:8px;background:var(--surface-2)">
+      <div class="row">${rel(c.relevance)}<b class="grow">${esc(c.interest)}</b></div>
+      <p class="small">${esc(c.bridge)}</p>
+      <div class="small muted">Resume / portfolio line</div><p contenteditable="true">${esc(c.resumeLine)}</p>
+      <div class="small muted">Cover letter hook</div><p contenteditable="true">${esc(c.coverHook)}</p>
+      <div class="small muted">Interview talking point</div><p class="small">${esc(c.talkingPoint)}</p>
+      <div class="row"><button class="btn small" data-ang-hook="${i}">Use as cover letter hook</button><button class="btn small" data-ang-fact="${i}">Add line to tailoring facts</button><button class="btn small ghost" data-copy="${esc(c.resumeLine)}">Copy line</button></div></div>`).join("")}` : ""}
+    ${d.unconventional.length ? `<h4 style="margin-top:16px">Unconventional ways to apply</h4>${d.unconventional.map((u, i) => `<div class="card" style="margin-top:8px;background:var(--surface-2)">
+      <div class="row"><b class="grow">${esc(u.idea)}</b><span class="badge">${esc(u.format)}</span><span class="badge info">${esc(u.effort)}</span></div>
+      <p class="small"><b>Make:</b> ${esc(u.whatToMake)}</p><p class="small"><b>Why it works:</b> ${esc(u.whyItWorks)}</p><p class="small"><b>First step:</b> ${esc(u.firstStep)}</p>
+      <div class="row"><button class="btn small" data-ang-pitch="${i}">Write the pitch message</button></div></div>`).join("")}` : ""}
+    ${d.openers.length ? `<h4 style="margin-top:16px">Opening lines in your voice</h4><ul class="list">${d.openers.map((o) => `<li class="row"><span class="grow" contenteditable="true">${esc(o)}</span><button class="btn small ghost" data-copy="${esc(o)}">Copy</button></li>`).join("")}</ul>` : ""}
+    ${d.skipped.length ? `<h4 style="margin-top:16px">Left out (no honest connection)</h4>${list(d.skipped.map((s) => `${s.interest}: ${s.reason}`))}` : ""}`;
+  },
+  bind: (el, r) => {
+    const d = r.data;
+    const toCover = (hook, format) => { const o = S.ui.coverOpts ||= COVER_DEFAULTS(); o.hook = hook; if (format) o.format = format; go("cover"); };
+    el.addEventListener("click", (e) => {
+      const h = e.target.closest("[data-ang-hook]"), f = e.target.closest("[data-ang-fact]"), pi = e.target.closest("[data-ang-pitch]");
+      if (h) toCover(d.connections[+h.dataset.angHook].coverHook);
+      if (pi) { const u = d.unconventional[+pi.dataset.angPitch]; toCover(`${u.idea}. ${u.whatToMake}`, "pitch"); }
+      if (f) {
+        const t = S.ui.tailorOpts ||= { intensity: "balanced", keepLength: true, facts: "", notes: "" };
+        t.facts = `${t.facts ? `${t.facts}\n` : ""}${d.connections[+f.dataset.angFact].resumeLine}`;
+        toast("Added to Extra facts in Evaluate & Tailor. Replace any [brackets] with real numbers first.");
+      }
+    });
+  },
+};
 
 view("resumes", "Resumes", (main) => {
   const items = S.resumes.items;
@@ -1260,7 +1418,7 @@ slots.evaluate = {
       const i = e.target.dataset.ans;
       if (i != null) S.ui.evalAnswers[i] = { q: r.data.questionsForYou[i], a: e.target.value };
     });
-    $("#evSave", el)?.addEventListener("click", () => saveDocument("evaluation", `Evaluation: ${S.ui.job.title || "job"} @ ${S.ui.job.company || ""}`, { ...r.data, edited: el.innerText }));
+    $("#evSave", el)?.addEventListener("click", () => saveOrUpdateDoc("evaluation", `Evaluation: ${S.ui.job.title || "job"} @ ${S.ui.job.company || ""}`, { ...r.data, edited: el.innerText }));
   },
 };
 
@@ -1899,7 +2057,7 @@ slots.referral = {
   },
   bind: (el, r) => {
     el.addEventListener("input", (e) => { const m = e.target.id?.match(/^refMsg(\d+)$/); if (m) r.data.messages[+m[1]].text = e.target.value; });
-    $("#refSave", el).addEventListener("click", () => saveDocument("referral", `Referral plan: ${S.ui.job.company || S.ui.job.title}`, r.data));
+    $("#refSave", el).addEventListener("click", () => saveOrUpdateDoc("referral", `Referral plan: ${S.ui.job.company || S.ui.job.title}`, r.data));
   },
 };
 
@@ -1926,12 +2084,13 @@ view("cover", "Cover Letters", (main) => {
     <div class="card"><h2>Job</h2>${jobPickerHTML("cl", { compact: true })}${resumePickerHTML()}</div>
     <div class="card"><h2>Style</h2>
       <div class="grid cols-2">
-        <div class="field"><label>Format</label><select data-co="format">${[["letter", "Classic letter"], ["email", "Email to a person"], ["portal", "Application text box"], ["dm", "Short DM"]].map(([v, l]) => `<option value="${v}" ${o.format === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="field"><label>Format</label><select data-co="format">${[["letter", "Classic letter"], ["email", "Email to a person"], ["portal", "Application text box"], ["dm", "Short DM"], ["pitch", "Creative pitch (unconventional)"]].map(([v, l]) => `<option value="${v}" ${o.format === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="field"><label>Tone</label><select data-co="tone">${["warm and direct", "confident and concise", "enthusiastic but grounded", "formal", "playful (for studios with personality)"].map((t) => `<option ${o.tone === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
         <div class="field"><label>Length</label><select data-co="length">${["short (150-200 words)", "standard (250-350 words)", "long (400-450 words)"].map((t) => `<option ${o.length === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
         <div class="field"><label>To <span class="hint">optional</span></label><input type="text" data-co="recipient" value="${esc(o.recipient)}" placeholder="Sam Lee, Creative Director"></div>
       </div>
       <div class="field"><label>Why this job? <span class="hint">your hook: a project of theirs, a connection, a reason</span></label><textarea data-co="hook" style="min-height:70px">${esc(o.hook)}</textarea></div>
+      ${S.profile.interests?.length ? `<label>Weave in my interests <span class="hint">only where they honestly connect</span></label><div class="checks" style="margin-bottom:12px">${S.profile.interests.map((i) => `<label class="check"><input type="checkbox" data-ci="${esc(i.id)}" ${(o.interestIds || []).includes(i.id) ? "checked" : ""}>${esc(i.title)}</label>`).join("")}</div>` : `<p class="small muted"><a href="#/interests">Add interests</a> to weave your own story into letters.</p>`}
       <div class="field"><label>Anything else <span class="hint">optional</span></label><input type="text" data-co="notes" value="${esc(o.notes)}" placeholder="Mention I can start in January"></div>
       <button class="btn primary" id="clRun"><span class="ai-dot"></span>Write cover letter</button></div>
     ${saved.length ? `<div class="card"><h2>Saved letters</h2><ul class="list">${saved.map((d) => `<li class="row"><button class="btn ghost small grow" style="justify-content:flex-start" data-load="${esc(d.id)}">${esc(d.title)}</button><span class="small muted">${fmtDate(d.createdAt)}</span><button class="btn small ghost danger" data-del="${esc(d.id)}" aria-label="Delete">✕</button></li>`).join("")}</ul></div>` : ""}
@@ -1939,7 +2098,10 @@ view("cover", "Cover Letters", (main) => {
   bindJobPicker(main);
   bindResumePicker(main);
   main.addEventListener("input", (e) => { if (e.target.dataset.co) o[e.target.dataset.co] = e.target.value; });
-  main.addEventListener("change", (e) => { if (e.target.dataset.co) o[e.target.dataset.co] = e.target.value; });
+  main.addEventListener("change", (e) => {
+    if (e.target.dataset.co) o[e.target.dataset.co] = e.target.value;
+    if (e.target.dataset.ci) { const set = new Set(o.interestIds || []); e.target.checked ? set.add(e.target.dataset.ci) : set.delete(e.target.dataset.ci); o.interestIds = [...set]; }
+  });
   $("#clRun").addEventListener("click", () => {
     if (!hasJob()) return toast("Paste the job description first.", "bad");
     S.ui.coverDocId = null;
@@ -2005,7 +2167,7 @@ slots.cover = {
     });
     $("#clHuman", el).addEventListener("click", () => runAI("humanize", "humanize", { text: d.body, purpose: `cover letter (${S.ui.coverOpts?.format || "letter"})` }, {
       label: "Rewriting in your voice…", expect: 30,
-      onDone: (x) => { d.previousBody = d.body; d.body = x.data.text; refreshSlot("cover"); },
+      onDone: (x) => { d.previousBody = d.body; d.body = x.data.text; const ex = S.documents.items.find((z) => z.id === S.ui.coverDocId); if (ex) { ex.data = clone(d); ex.editedAt = new Date().toISOString(); save("documents"); } refreshSlot("cover"); },
     }));
   },
 };
@@ -2044,7 +2206,7 @@ slots.interview = {
     $("#ivNotes", el).addEventListener("input", (e) => (r.data.myNotes = e.target.value));
     $("#ivCopy", el).addEventListener("click", () => copyText($("#ivSheet", el).innerText));
     $("#ivPrint", el).addEventListener("click", () => printHTML(`<div class="letter">${esc($("#ivSheet", el).innerText)}</div>`));
-    $("#ivSave", el).addEventListener("click", () => saveDocument("interview", `Interview prep: ${S.ui.job.title} @ ${S.ui.job.company}`, { ...r.data, editedText: $("#ivSheet", el).innerText }));
+    $("#ivSave", el).addEventListener("click", () => saveOrUpdateDoc("interview", `Interview prep: ${S.ui.job.title} @ ${S.ui.job.company}`, { ...r.data, editedText: $("#ivSheet", el).innerText }));
   },
 };
 
@@ -2132,6 +2294,151 @@ view("tracker", "Tracker", (main) => {
 });
 
 // ================= Settings =================
+// ================= Library: everything generated, kept between sessions =================
+const DOC_TYPES = {
+  evaluation: { label: "Evaluation", view: "evaluate", key: "evaluate" },
+  tailor: { label: "Tailored resume", view: "evaluate", key: "tailor" },
+  cover: { label: "Cover letter", view: "cover", key: "cover" },
+  interview: { label: "Interview prep", view: "interview", key: "interview" },
+  referral: { label: "Networking plan", view: "networking", key: "referral" },
+  outreach: { label: "Outreach", view: "networking", key: "outreach" },
+  company: { label: "Company check", view: "companies", key: "company" },
+  angles: { label: "Interest angles", view: "interests", key: "angles" },
+};
+// AI task -> what it is filed as. Anything not listed here is not archived.
+const ARCHIVE_TASKS = { evaluate: "evaluation", tailor: "tailor", coverLetter: "cover", interviewPrep: "interview", referralPlan: "referral", outreach: "outreach", companyResearch: "company", interestAngles: "angles" };
+const docJobLabel = (j) => [j?.title, j?.company].filter(Boolean).join(" @ ");
+
+function docTitle(type, job, r, body) {
+  const j = docJobLabel(job);
+  if (type === "evaluation") return `Evaluation: ${j || "job"}`;
+  if (type === "tailor") return `Tailored: ${S.ui.tailorBase?.resumeName || "resume"} → ${job.company || job.title || "job"}`;
+  if (type === "cover") return j || "Cover letter";
+  if (type === "interview") return `Interview prep: ${j || "job"}`;
+  if (type === "referral") return `Networking plan: ${job.company || job.title || "job"}`;
+  if (type === "outreach") return `Outreach: ${body?.options?.channel || "messages"}${job.company ? ` · ${job.company}` : ""}`;
+  if (type === "company") return `Company check: ${r.data?.company || body?.company || ""}`;
+  return `Interest angles: ${j || "job"}`;
+}
+
+// Called after every successful AI run. Keeps a copy so nothing is lost when the app closes.
+function archiveResult(task, r, body) {
+  const type = ARCHIVE_TASKS[task];
+  if (!type || !r?.data || r.cached) return;
+  const isCompany = type === "company";
+  const jobFull = isCompany ? { title: body?.role || "", company: body?.company || r.data.company || "" } : clone(S.ui.job);
+  const doc = {
+    id: uid(), type, auto: true, createdAt: new Date().toISOString(),
+    title: docTitle(type, jobFull, r, body),
+    job: { title: jobFull.title || "", company: jobFull.company || "" },
+    jobInput: isCompany ? null : { ...jobFull, description: String(jobFull.description || "").slice(0, 12000) },
+    data: clone(r.data),
+    extra: clone({ formatReport: r.formatReport, sources: r.sources, fetchedAt: r.fetchedAt, model: r.model }),
+    meta: type === "tailor" ? { base: clone(S.ui.tailorBase) } : type === "outreach" ? { channel: S.ui.outreachChannel } : null,
+  };
+  S.documents.items.unshift(doc);
+  (S.ui.docIds ||= {})[type] = doc.id;
+  if (type === "cover") S.ui.coverDocId = doc.id;
+  save("documents");
+}
+
+// Saves the user's edits onto the auto-archived copy instead of making a duplicate.
+function saveOrUpdateDoc(type, title, data) {
+  const ex = S.documents.items.find((x) => x.id === S.ui.docIds?.[type]);
+  if (ex) { ex.data = data; ex.editedAt = new Date().toISOString(); save("documents"); toast("Saved your edits in the Library"); return ex; }
+  const doc = saveDocument(type, title, data);
+  (S.ui.docIds ||= {})[type] = doc.id;
+  return doc;
+}
+
+function openDocument(doc) {
+  const spec = DOC_TYPES[doc.type];
+  if (!spec) return toast("Don't know how to open this one.", "bad");
+  if (doc.jobInput) { Object.assign(S.ui.job, doc.jobInput); saveJob(); }
+  S.results[spec.key] = { data: clone(doc.data), ...clone(doc.extra || {}) };
+  delete S.errors[spec.key];
+  (S.ui.docIds ||= {})[doc.type] = doc.id;
+  if (doc.type === "cover") S.ui.coverDocId = doc.id;
+  if (doc.type === "tailor" && doc.meta?.base) { S.ui.tailorBase = clone(doc.meta.base); S.ui.tailorChanges = computeChanges(doc.meta.base.original, doc.data.resume); }
+  if (doc.type === "outreach" && doc.meta?.channel) S.ui.outreachChannel = doc.meta.channel;
+  go(spec.view);
+}
+
+function docDownload(doc) {
+  const base = fileSafe(doc.title);
+  if (doc.type === "cover" && doc.data?.body) return download(`${base}.txt`, letterText(doc.data, true));
+  download(`${base}.json`, JSON.stringify({ type: doc.type, title: doc.title, createdAt: doc.createdAt, job: doc.job, data: doc.data }, null, 2), "application/json");
+}
+
+view("library", "Library", (main) => {
+  const st = S.ui.lib ||= { q: "", type: "all", sel: [] };
+  const items = S.documents.items;
+  const kb = (o) => Math.max(1, Math.round(JSON.stringify(o).length / 1024));
+  const total = Math.round(JSON.stringify(items).length / 1024);
+  const counts = {};
+  items.forEach((d) => (counts[d.type] = (counts[d.type] || 0) + 1));
+  main.innerHTML = `${pageHead("Library", "Everything Claude generates is kept here automatically, so it's still here next time you open the app. Open anything to keep working on it, or delete what you don't need.")}
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">
+      <input type="search" id="libQ" placeholder="Search by title, company or role" value="${esc(st.q)}" aria-label="Search the library" style="max-width:320px">
+      <span class="spacer"></span>
+      <span class="small muted" id="libStat">${items.length} item${items.length === 1 ? "" : "s"} · ${total >= 1024 ? `${(total / 1024).toFixed(1)} MB` : `${total} KB`}</span>
+    </div>
+    <div class="chips" id="libTypes" style="margin-bottom:10px"><button class="chip ${st.type === "all" ? "good" : ""}" data-lt="all">All (${items.length})</button>${Object.entries(DOC_TYPES).filter(([k]) => counts[k]).map(([k, v]) => `<button class="chip ${st.type === k ? "good" : ""}" data-lt="${k}">${v.label} (${counts[k]})</button>`).join("")}</div>
+    <div class="row" id="libBar" style="margin-bottom:6px"><label class="check"><input type="checkbox" id="libAll">Select all shown</label><span class="spacer"></span><button class="btn small danger" id="libDelSel" disabled>Delete selected</button></div>
+    <div id="libList"></div>
+  </div>`;
+  const shown = () => {
+    const q = st.q.trim().toLowerCase();
+    return items.filter((d) => (st.type === "all" || d.type === st.type) && (!q || `${d.title} ${d.job?.company || ""} ${d.job?.title || ""} ${DOC_TYPES[d.type]?.label || ""}`.toLowerCase().includes(q)));
+  };
+  const drawList = () => {
+    const list = shown();
+    st.sel = st.sel.filter((id) => items.some((d) => d.id === id));
+    $("#libList", main).innerHTML = list.length ? `<ul class="list">${list.map((d) => `<li class="row" style="flex-wrap:nowrap;align-items:center">
+      <input type="checkbox" data-lsel="${esc(d.id)}" ${st.sel.includes(d.id) ? "checked" : ""} aria-label="Select ${esc(d.title)}">
+      <span class="badge">${esc(DOC_TYPES[d.type]?.label || d.type)}</span>
+      <button class="btn ghost small grow" style="justify-content:flex-start;text-align:left;white-space:normal" data-lopen="${esc(d.id)}">${esc(d.title)}</button>
+      <span class="small muted" style="white-space:nowrap">${esc(new Date(d.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))} · ${kb(d)} KB${d.editedAt ? " · edited" : ""}</span>
+      <button class="btn small ghost" data-ldl="${esc(d.id)}" title="Download">Download</button>
+      <button class="btn small ghost danger" data-ldel="${esc(d.id)}">Delete</button></li>`).join("")}</ul>`
+      : `<p class="muted small">${items.length ? "Nothing matches that search." : "Nothing here yet. Evaluations, tailored resumes, cover letters, interview prep, networking plans and company checks will show up here as you make them."}</p>`;
+    $("#libDelSel", main).disabled = !st.sel.length;
+    $("#libDelSel", main).textContent = st.sel.length ? `Delete selected (${st.sel.length})` : "Delete selected";
+    const all = $("#libAll", main);
+    all.checked = list.length > 0 && list.every((d) => st.sel.includes(d.id));
+    $("#libBar", main).hidden = !items.length;
+  };
+  const remove = (ids, what) => {
+    if (!ids.length || !confirm(`Delete ${what}? This can't be undone.`)) return;
+    S.documents.items = S.documents.items.filter((d) => !ids.includes(d.id));
+    for (const [t, id] of Object.entries(S.ui.docIds || {})) if (ids.includes(id)) delete S.ui.docIds[t];
+    if (ids.includes(S.ui.coverDocId)) S.ui.coverDocId = null;
+    st.sel = st.sel.filter((id) => !ids.includes(id));
+    save("documents");
+    rerender();
+  };
+  drawList();
+  main.addEventListener("input", (e) => { if (e.target.id === "libQ") { st.q = e.target.value; drawList(); } });
+  main.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.dataset.lsel) { st.sel = t.checked ? [...new Set([...st.sel, t.dataset.lsel])] : st.sel.filter((id) => id !== t.dataset.lsel); drawList(); }
+    if (t.id === "libAll") { const ids = shown().map((d) => d.id); st.sel = t.checked ? [...new Set([...st.sel, ...ids])] : st.sel.filter((id) => !ids.includes(id)); drawList(); }
+  });
+  main.addEventListener("click", (e) => {
+    const t = e.target;
+    const lt = t.closest("[data-lt]");
+    if (lt) { st.type = lt.dataset.lt; rerender(); return; }
+    const op = t.closest("[data-lopen]");
+    if (op) return openDocument(items.find((d) => d.id === op.dataset.lopen));
+    const dl = t.closest("[data-ldl]");
+    if (dl) return docDownload(items.find((d) => d.id === dl.dataset.ldl));
+    const de = t.closest("[data-ldel]");
+    if (de) { const d = items.find((x) => x.id === de.dataset.ldel); return remove([d.id], `“${d.title}”`); }
+    if (t.closest("#libDelSel")) remove([...st.sel], `${st.sel.length} item${st.sel.length === 1 ? "" : "s"}`);
+  });
+});
+
 view("settings", "Settings", async (main) => {
   main.innerHTML = `${pageHead("Settings", "Keys are stored only in data/settings.json on this computer and never shown back in full.")}<div class="loading"><div class="spinner"></div>Loading…</div>`;
   let s;

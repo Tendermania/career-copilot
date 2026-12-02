@@ -378,12 +378,12 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
   requireAi();
   const input = { ...body };
   if (!input.profile) input.profile = read("profile", {});
-  if (["evaluate", "tailor", "coverLetter", "interviewPrep"].includes(name) && !input.resume) {
+  if (["evaluate", "tailor", "coverLetter", "interviewPrep", "interestAngles"].includes(name) && !input.resume) {
     const r = activeResume();
     if (!r) throw fail(400, "Add a resume first (Resumes tab).", "NO_RESUME");
     input.resume = r;
   }
-  if (["evaluate", "tailor", "coverLetter", "interviewPrep", "referralPlan"].includes(name) && !input.job) throw fail(400, "Paste or pick a job first.", "NO_JOB");
+  if (["evaluate", "tailor", "coverLetter", "interviewPrep", "referralPlan", "interestAngles"].includes(name) && !input.job) throw fail(400, "Paste or pick a job first.", "NO_JOB");
 
   if (name === "companyResearch") {
     if (!input.company) throw fail(400, "Which company?");
