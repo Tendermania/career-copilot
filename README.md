@@ -120,8 +120,9 @@ local server that speaks the same "OpenAI-compatible" protocol many cloud AIs us
 still an API, just one running on your machine, with no key and no per-use cost. In Settings
 choose **Local AI**, press Ollama (`http://localhost:11434/v1`) or LM Studio
 (`http://localhost:1234/v1`), then **Test connection & find models** and save. Use a 7B+
-model and raise its context length to 16k or more: long resumes get cut off at Ollama's small
-default. Small local models are slower and less careful than Claude, and company check and the
+model. With Ollama the app uses Ollama's own API, which forces the model to follow the exact
+answer format and lets the app set a context window big enough for a resume; with LM Studio and
+others, raise the model's context length to 16k or more yourself. Small local models are slower and less careful than Claude, and company check and the
 AI web job search need web search, which only Claude provides.
 
 **Model.** The default Claude model is `claude-opus-5-5`. You can switch to a cheaper, faster model
