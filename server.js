@@ -561,7 +561,9 @@ function openBrowser(url) {
   if (process.env.OPEN_BROWSER !== "1" && !(IS_SEA && process.env.NO_OPEN !== "1")) return; // the .exe opens your browser itself
   const [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
   try {
-    spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    const child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
+    child.on("error", () => {}); // no browser launcher available: the address is printed above
+    child.unref();
   } catch {
     // Opening the browser is a convenience; the URL is printed either way.
   }
