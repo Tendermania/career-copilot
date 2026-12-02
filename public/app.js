@@ -2697,13 +2697,13 @@ view("tracker", "Tracker", (main) => {
 
 // ================= Settings =================
 view("settings", "Settings", async (main) => {
-  main.innerHTML = `${pageHead("Settings", "Keys are stored only in data/settings.json on this computer and never shown back in full.")}<div class="loading"><div class="spinner"></div>Loading…</div>`;
+  main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}<div class="loading"><div class="spinner"></div>Loading…</div>`;
   let s;
   try { s = await api("GET", "/api/state/settings"); } catch (e) { main.innerHTML = errorHTML(e); return; }
   const keyField = (k, label, hint, href) => `<div class="field"><label>${label} ${href ? `<a class="hint" href="${href}" target="_blank" rel="noopener">get one ↗</a>` : ""}</label>
     <div class="row" style="flex-wrap:nowrap"><input type="password" name="${k}" autocomplete="off" placeholder="${s[`${k}Set`] ? `Saved: ${esc(s[k])}${s[`${k}FromEnv`] ? " (from .env)" : ""}` : "Not set"}">${s[`${k}Set`] && !s[`${k}FromEnv`] ? `<button type="button" class="btn small ghost danger" data-clear="${k}">Remove</button>` : ""}</div>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
   const theme = ls.get("theme", "system");
-  main.innerHTML = `${pageHead("Settings", "Keys are stored only in data/settings.json on this computer and never shown back in full.")}
+  main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}
   <form id="setForm" class="stack" autocomplete="off">
     <div class="card"><h2>AI provider</h2>
       <p class="small muted">Used for evaluation, tailoring, resume structuring, cover letters, outreach, lead assessment, networking plans and interview prep. Billed to your own account with that provider.</p>
@@ -2717,6 +2717,11 @@ view("settings", "Settings", async (main) => {
       </div>
       <div data-prov="local" ${s.aiProvider === "local" ? "" : "hidden"}>
         <p class="small muted" style="margin-top:0">Run an AI on your own computer with a free program like <b>Ollama</b> or <b>LM Studio</b>. Those programs offer a small local server, so this is still an “API”, but it runs on your machine: no account, no key, no cost per use, and your resume never leaves the computer.</p>
+        <details style="margin-bottom:10px"><summary class="small" style="cursor:pointer"><b>Just installed Ollama? Do this</b></summary>
+          <ol class="steps small"><li>Make sure Ollama is running (its llama icon is in your system tray). It starts a local server on its own.</li>
+            <li>Download a model. Open Command Prompt or PowerShell and run <code class="mono">ollama pull llama3.1:8b</code> (about 5 GB; needs roughly 8 GB of free memory). On a weaker computer try <code class="mono">llama3.2:3b</code>, but expect weaker results.</li>
+            <li>In Ollama's own Settings, set <b>Context length</b> to 16k or more, so long resumes aren't cut off.</li>
+            <li>Back here: press <b>Ollama</b> below, then <b>Test connection &amp; find models</b>, then <b>Save settings</b>.</li></ol></details>
         <div class="row" style="margin-bottom:8px"><span class="small muted">Quick fill:</span><button type="button" class="btn small" data-preset="http://localhost:11434/v1">Ollama</button><button type="button" class="btn small" data-preset="http://localhost:1234/v1">LM Studio</button><button type="button" class="btn small" data-preset="http://localhost:8080/v1">llama.cpp</button><button type="button" class="btn small" data-preset="http://localhost:1337/v1">Jan</button></div>
         <div class="field"><label>Server address</label><input type="text" name="localBaseUrl" value="${esc(s.localBaseUrl)}" placeholder="http://localhost:11434/v1"></div>
         <div class="field"><label>Model</label><div class="row" style="flex-wrap:nowrap"><input type="text" name="localModel" value="${esc(s.localModel)}" list="localmodels" placeholder="llama3.1:8b" style="max-width:320px"><datalist id="localmodels"></datalist><button type="button" class="btn small" id="localTest">Test connection &amp; find models</button></div><div id="localStatus" class="small" style="margin-top:6px" role="status"></div></div>

@@ -526,3 +526,11 @@ textarea::-webkit-resizer { background-color: transparent; background-repeat: no
 /* Native dropdown lists elsewhere: themed highlight where the browser allows it */
 select option:checked { background: var(--accent-soft) linear-gradient(var(--accent-soft), var(--accent-soft)); color: var(--text); }
 select:focus option:checked { background: var(--accent) linear-gradient(var(--accent), var(--accent)); color: #fff; }
+
+/* Hover must keep the gradient on the border box too (the `background` shorthand resets that) and keep the border invisible */
+.btn.primary:hover { border-color: transparent; background-image: var(--grad); background-color: transparent; background-origin: border-box; background-clip: border-box; background-repeat: no-repeat; }
+.btn.primary:active, .btn.primary:focus-visible { border-color: transparent; }
+
+/* Short page descriptions stay on one line on wide screens */
+.page-head p:has(.one-line) { max-width: none; }
+@media (min-width: 900px) { .one-line { white-space: nowrap; } }
