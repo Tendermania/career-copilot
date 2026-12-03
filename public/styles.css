@@ -606,3 +606,6 @@ img.logo { background: none; box-shadow: none; object-fit: contain; }
 .early { display: inline-flex; align-items: center; gap: 4px; font-size: .74rem; font-weight: 700; letter-spacing: .03em; padding: 2px 10px; border-radius: 99px; color: var(--accent); background: linear-gradient(110deg, var(--accent-soft) 40%, color-mix(in srgb, var(--accent-soft) 40%, #fff) 50%, var(--accent-soft) 60%); background-size: 200% 100%; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); animation: earlyShine 3.5s ease-in-out infinite; }
 @keyframes earlyShine { from { background-position: 150% 0; } to { background-position: -50% 0; } }
 @media (prefers-reduced-motion: reduce) { .early { animation: none; } }
+
+.badge.platform { background: var(--accent-soft); color: var(--accent); }
+.badge.platform.li { background: #0a66c2; color: #fff; }

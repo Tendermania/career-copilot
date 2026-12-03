@@ -1754,7 +1754,7 @@ function jobCardHTML(j) {
     <div><h3><a href="${esc(j.applyUrl || j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a></h3>
       <div class="meta"><b>${esc(j.company)}</b><span>${esc(j.location || "")}</span><span>${j.postedAt ? ago(j.postedAt) : esc(j.postedText || "date unknown")}</span>${earlyBadge}</div>
       ${payHTML(j)}
-      <div class="row" style="margin-top:8px;gap:6px"><span class="badge ${typeClass}">${esc(j.type)}</span>${regionBadge(j)}${employerBadge(j)}${levelOf(j).id !== "unknown" ? `<span class="badge ${levelOf(j).rank >= 3 ? "warn" : "accent"}" title="${esc(levelOf(j).why)}">${esc(levelOf(j).label)}</span>` : ""}${j.remote ? '<span class="badge info">Remote</span>' : ""}${j.hidden ? '<span class="badge accent" title="Found in a post or thread, not on a job board">Hidden find</span>' : ""}<span class="badge">${esc(j.source)}${j.via ? ` · ${esc(j.via)}` : ""}</span>${(j.alsoOn || []).length ? `<span class="badge" title="Also listed on">also on ${esc(j.alsoOn.join(", "))}</span>` : ""}${vBadge}${trBadge}</div>
+      <div class="row" style="margin-top:8px;gap:6px"><span class="badge ${typeClass}">${esc(j.type)}</span>${regionBadge(j)}${employerBadge(j)}${levelOf(j).id !== "unknown" ? `<span class="badge ${levelOf(j).rank >= 3 ? "warn" : "accent"}" title="${esc(levelOf(j).why)}">${esc(levelOf(j).label)}</span>` : ""}${j.remote ? '<span class="badge info">Remote</span>' : ""}${j.hidden ? '<span class="badge accent" title="Found in a post or thread, not on a job board">Hidden find</span>' : ""}${platformsOf(j).map((n) => `<span class="badge platform ${n === "LinkedIn" ? "li" : ""}" title="Listed on ${esc(n)}">${esc(n)}</span>`).join("")}<span class="badge" title="Which search source found it">via ${esc(j.source)}</span>${(j.alsoOn || []).length ? `<span class="badge" title="Also listed on">also on ${esc(j.alsoOn.join(", "))}</span>` : ""}${vBadge}${trBadge}</div>
       ${(j.applyOptions || []).length ? `<div class="small muted" style="margin-top:6px">Apply on: ${j.applyOptions.slice(0, 6).map((o) => `<a href="${esc(o.url)}" target="_blank" rel="noopener"${/linkedin/i.test(o.publisher) ? ' style="font-weight:600"' : ""}>${esc(o.publisher || "link")}${o.direct ? " ★" : ""}</a>`).join(" · ")}</div>` : ""}
     </div>
     <div class="side">${scoreRing(j.fit?.score ?? 0, true)}<span class="small muted">fit${j.fit?.confidence === "low" ? " (rough)" : ""}</span></div>
@@ -1876,13 +1876,27 @@ function bindJobActions(root) {
   });
 }
 
-const jfDefaults = () => ({ type: "", remote: "", region: "", employer: "", source: "", minFit: 0, within: 0, text: "", sort: "fit", maxLevel: maxLevelFromText(activeFocus().seniority), hideIntern: false, showUnknown: true });
+// Which sites a posting is listed on (LinkedIn, Indeed...). Aggregators say so in "via" and their apply options;
+// for direct boards (Greenhouse, Lever...) "via" is just the company's board name, so the source itself is the platform.
+const PLATFORM_NAMES = [[/linkedin/i, "LinkedIn"], [/indeed/i, "Indeed"], [/glassdoor/i, "Glassdoor"], [/ziprecruiter/i, "ZipRecruiter"], [/monster/i, "Monster"], [/dice/i, "Dice"], [/simplyhired/i, "SimplyHired"], [/wellfound|angel/i, "Wellfound"], [/builtin/i, "Built In"], [/behance/i, "Behance"], [/\bjooble\b/i, "Jooble"]];
+const platformName = (raw) => { const t = String(raw || "").replace(/^jobs? (via|on)\s+/i, "").replace(/^(www\.)/i, "").trim(); if (!t) return ""; for (const [re, n] of PLATFORM_NAMES) if (re.test(t)) return n; return t.replace(/\.(com|io|co|org|net)$/i, "").replace(/^./, (c) => c.toUpperCase()); };
+const AGGREGATORS = new Set(["JSearch", "Jooble", "Findwork"]);
+const platformsOf = (j) => {
+  const out = new Set();
+  if (AGGREGATORS.has(j.source)) { const v = platformName(j.via); if (v) out.add(v); } else out.add(platformName(j.source));
+  for (const o of j.applyOptions || []) { const v = platformName(o.publisher); if (v) out.add(v); }
+  for (const v of j.alsoVia || []) { const n = platformName(v); if (n) out.add(n); }
+  for (const x of j.alsoOn || []) if (!AGGREGATORS.has(x)) out.add(platformName(x));
+  if (!out.size) out.add(platformName(j.source));
+  return [...out].filter(Boolean);
+};
+const jfDefaults = () => ({ type: "", remote: "", region: "", employer: "", source: "", platform: "", minFit: 0, within: 0, text: "", sort: "fit", maxLevel: maxLevelFromText(activeFocus().seniority), hideIntern: false, showUnknown: true });
 
 const regionOk = (j, want) => !want || (want === "us" ? ["us", "mixed"].includes(j.region?.id) : want === "abroad" ? ["abroad", "mixed", "global"].includes(j.region?.id) : j.region?.id === want);
 
 function filteredJobs(all, { ignoreLevel = false } = {}) {
   const f = S.ui.jf ||= jfDefaults();
-  let js = all.filter((j) => (!f.type || j.type === f.type) && (!f.remote || (f.remote === "remote" ? j.remote : !j.remote)) && (!f.source || j.source === f.source) && regionOk(j, f.region) && (!f.employer || (f.employer === "agencies" ? ["agency", "staffing"].includes(j.employerKind) : j.employerKind === f.employer)) && (j.fit?.score ?? 0) >= f.minFit && (!f.within || !j.postedAt || Date.now() - new Date(j.postedAt).getTime() <= f.within * 86400000) && (ignoreLevel || passesLevel(j, f)));
+  let js = all.filter((j) => (!f.type || j.type === f.type) && (!f.remote || (f.remote === "remote" ? j.remote : !j.remote)) && (!f.source || j.source === f.source) && (!f.platform || platformsOf(j).includes(f.platform)) && regionOk(j, f.region) && (!f.employer || (f.employer === "agencies" ? ["agency", "staffing"].includes(j.employerKind) : j.employerKind === f.employer)) && (j.fit?.score ?? 0) >= f.minFit && (!f.within || !j.postedAt || Date.now() - new Date(j.postedAt).getTime() <= f.within * 86400000) && (ignoreLevel || passesLevel(j, f)));
   if (f.text) { const t = f.text.toLowerCase(); js = js.filter((j) => `${j.title} ${j.company} ${j.location} ${j.description}`.toLowerCase().includes(t)); }
   if (f.sort === "new") js = [...js].sort((a, b) => new Date(b.postedAt || 0) - new Date(a.postedAt || 0));
   return js;
@@ -2017,6 +2031,8 @@ slots.jobs = {
     const fl = S.ui.jf ||= jfDefaults();
     const srcs = [...new Set(r.jobs.map((j) => j.source))];
     const st = Object.entries(r.status || {});
+    const platTally = {}; for (const j of r.jobs) for (const n of platformsOf(j)) platTally[n] = (platTally[n] || 0) + 1;
+    const platCounts = Object.entries(platTally).sort((a, b) => b[1] - a[1]);
     return `<div class="card">
       <div class="row small" style="margin-bottom:8px"><b>${r.jobs.length} open jobs</b><span class="muted">${r.restored ? `from your last search (${ago(r.at)}). Search again for fresh results.` : `searched ${r.total ?? "?"} postings · dropped ${r.dropped?.stale || 0} old, ${r.dropped?.expired || 0} expired, ${r.dropped?.closed || 0} closed, ${r.dropped?.offTopic || 0} off-topic`}</span></div>
       ${r.restored ? (r.freshened === "checking" ? `<p class="small muted"><span class="spinner" style="display:inline-block;width:12px;height:12px;border-width:2px;vertical-align:-2px;margin-right:6px"></span>Opening these postings again to make sure they are still live…</p>` : r.freshened === "done" ? `<p class="small muted">Re-checked just now${r.closedRemoved ? `: removed ${r.closedRemoved} posting${r.closedRemoved > 1 ? "s" : ""} that closed since your last search` : ": the top matches are all still open"}.</p>` : "") : r.verified ? `<p class="small muted">The top ${r.verified} matches were opened just now to confirm they are still accepting applications${r.dropped?.closed ? `; ${r.dropped.closed} that had closed were removed` : ""}.</p>` : ""}
@@ -2027,6 +2043,7 @@ slots.jobs = {
         <div class="field"><label>Remote</label><select data-f="remote"><option value="">Any</option><option value="remote" ${fl.remote === "remote" ? "selected" : ""}>Remote</option><option value="onsite" ${fl.remote === "onsite" ? "selected" : ""}>On-site / hybrid</option></select></div>
         <div class="field"><label>Where <span class="hint">affects rates</span></label><select data-f="region">${[["", "Anywhere"], ["us", "US only"], ["abroad", "Abroad (incl. remote anywhere)"], ["global", "Remote, open to anywhere"], ["unknown", "Location unclear"]].map(([v, l]) => `<option value="${v}" ${fl.region === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="field"><label>Posted by</label><select data-f="employer">${[["", "Anyone"], ["agencies", "Agencies, studios & staffing"], ["agency", "Creative agencies / studios"], ["staffing", "Staffing & recruiters"], ["direct", "Direct employers"]].map(([v, l]) => `<option value="${v}" ${fl.employer === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="field"><label>Platform <span class="hint">where it's listed</span></label><select data-f="platform"><option value="">All platforms</option>${platCounts.map(([n, c]) => `<option value="${esc(n)}" ${fl.platform === n ? "selected" : ""}>${esc(n)} (${c})</option>`).join("")}</select></div>
         <div class="field"><label>Source</label><select data-f="source"><option value="">All sources</option>${srcs.map((s) => `<option ${fl.source === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></div>
         <div class="field"><label>Posted within</label><select data-f="within"><option value="0">Any</option>${[1, 3, 7, 14, 30].map((d) => `<option value="${d}" ${+fl.within === d ? "selected" : ""}>${d} day${d > 1 ? "s" : ""}</option>`).join("")}</select></div>
         <div class="field"><label>Minimum fit: <span id="minFitV">${fl.minFit}</span></label><input type="range" min="0" max="90" step="5" value="${fl.minFit}" data-f="minFit" style="--p:${(fl.minFit / 90) * 100}%"></div>
