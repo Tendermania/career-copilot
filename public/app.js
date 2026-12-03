@@ -89,11 +89,11 @@ const fileSafe = (s) => String(s || "document").replace(/[^\w.-]+/g, "-").replac
 // ================= State =================
 const S = {
   status: { aiReady: false, ai: { provider: "claude", label: "Claude", webSearch: true }, sources: [], aiTells: [] },
-  profile: null, resumes: { activeId: null, items: [] }, tracker: { items: [] }, savedJobs: { items: [] }, documents: { items: [] }, companies: {}, settings: null,
+  profile: null, resumes: { activeId: null, items: [] }, tracker: { items: [] }, savedJobs: { items: [] }, documents: { items: [] }, connections: { items: [], importedAt: "" }, companies: {}, settings: null,
   ui: { job: ls.get("job", { title: "", company: "", location: "", type: "", salary: "", url: "", description: "" }), resumeId: null, jobsTab: "results", lastHidden: ls.get("lastHidden", null), lastSearch: ls.get("lastSearch", null) },
   pending: {}, results: {}, errors: {},
 };
-const STORE_KEYS = { profile: "profile", resumes: "resumes", tracker: "tracker", savedJobs: "saved-jobs", documents: "documents" };
+const STORE_KEYS = { profile: "profile", resumes: "resumes", tracker: "tracker", savedJobs: "saved-jobs", documents: "documents", connections: "connections" };
 const savers = {};
 function save(key, now = false) {
   savers[key] ||= debounce(() => api("PUT", `/api/state/${STORE_KEYS[key]}`, S[key]).catch((e) => toast(`Couldn't save: ${e.message}`, "bad")), 350);
@@ -103,14 +103,16 @@ function save(key, now = false) {
 const saveJob = debounce(() => ls.set("job", S.ui.job), 300);
 
 async function loadAll() {
-  const [status, profile, resumes, tracker, savedJobs, documents, companies] = await Promise.all([
+  const [status, profile, resumes, tracker, savedJobs, documents, companies, connections] = await Promise.all([
     api("GET", "/api/status"), api("GET", "/api/state/profile"), api("GET", "/api/state/resumes"), api("GET", "/api/state/tracker"),
-    api("GET", "/api/state/saved-jobs"), api("GET", "/api/state/documents"), api("GET", "/api/state/companies"),
+    api("GET", "/api/state/saved-jobs"), api("GET", "/api/state/documents"), api("GET", "/api/state/companies"), api("GET", "/api/state/connections"),
   ]);
   Object.assign(S, {
     status, profile: profile || {}, resumes: resumes || { activeId: null, items: [] }, tracker: tracker || { items: [] },
     savedJobs: savedJobs || { items: [] }, documents: documents || { items: [] }, companies: companies || {},
+    connections: connections || { items: [], importedAt: "" },
   });
+  S.connections.items ||= [];
   S.profile.focuses ||= [];
   S.resumes.items ||= [];
   S.tracker.items ||= [];
@@ -1364,7 +1366,8 @@ function jobCardHTML(j) {
     <div><h3><a href="${esc(j.applyUrl || j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a></h3>
       <div class="meta"><b>${esc(j.company)}</b><span>${esc(j.location || "")}</span><span>${j.postedAt ? ago(j.postedAt) : esc(j.postedText || "date unknown")}</span></div>
       ${payHTML(j)}
-      <div class="row" style="margin-top:8px;gap:6px"><span class="badge ${typeClass}">${esc(j.type)}</span>${regionBadge(j)}${employerBadge(j)}${levelOf(j).id !== "unknown" ? `<span class="badge ${levelOf(j).rank >= 3 ? "warn" : "accent"}" title="${esc(levelOf(j).why)}">${esc(levelOf(j).label)}</span>` : ""}${j.remote ? '<span class="badge info">Remote</span>' : ""}${j.hidden ? '<span class="badge accent" title="Found in a post or thread, not on a job board">Hidden find</span>' : ""}<span class="badge">${esc(j.source)}${j.via ? ` · ${esc(j.via)}` : ""}</span>${(j.alsoOn || []).length ? `<span class="badge" title="Also listed on">also on ${esc(j.alsoOn.join(", "))}</span>` : ""}${vBadge}</div>
+      <div class="row" style="margin-top:8px;gap:6px"><span class="badge ${typeClass}">${esc(j.type)}</span>${regionBadge(j)}${employerBadge(j)}${levelOf(j).id !== "unknown" ? `<span class="badge ${levelOf(j).rank >= 3 ? "warn" : "accent"}" title="${esc(levelOf(j).why)}">${esc(levelOf(j).label)}</span>` : ""}${j.remote ? '<span class="badge info">Remote</span>' : ""}${j.hidden ? '<span class="badge accent" title="Found in a post or thread, not on a job board">Hidden find</span>' : ""}<span class="badge">${esc(j.source)}${j.via ? ` · ${esc(j.via)}` : ""}</span>${(j.alsoOn || []).length ? `<span class="badge" title="Also listed on">also on ${esc(j.alsoOn.join(", "))}</span>` : ""}${vBadge}${(() => { const n = connectionsAt(j.company).length; return n ? `<span class="badge good" title="From your imported LinkedIn connections">You know ${n} here</span>` : ""; })()}</div>
+      ${(j.applyOptions || []).length ? `<div class="small muted" style="margin-top:6px">Apply on: ${j.applyOptions.slice(0, 6).map((o) => `<a href="${esc(o.url)}" target="_blank" rel="noopener"${/linkedin/i.test(o.publisher) ? ' style="font-weight:600"' : ""}>${esc(o.publisher || "link")}${o.direct ? " ★" : ""}</a>`).join(" · ")}</div>` : ""}
     </div>
     <div class="side">${scoreRing(j.fit?.score ?? 0, true)}<span class="small muted">fit${j.fit?.confidence === "low" ? " (rough)" : ""}</span></div>
     <div class="full small">${fitHTML(j)}</div>
@@ -1375,6 +1378,7 @@ function jobCardHTML(j) {
       <button class="btn small" data-ja="cover">Cover letter</button>
       <button class="btn small" data-ja="company">Company check</button>
       <button class="btn small" data-ja="network">Referrals</button>
+      ${j.company ? `<a class="btn small ghost" href="${esc(linkedinPeopleUrl(j.company))}" target="_blank" rel="noopener" title="Open LinkedIn people search for this company">People at ${esc(j.company.slice(0, 24))}</a><a class="btn small ghost" href="${esc(linkedinPeopleUrl(`${j.company} recruiter`))}" target="_blank" rel="noopener">Recruiters</a><a class="btn small ghost" href="${esc(linkedinPeopleUrl(`${j.company} hiring manager ${j.title}`))}" target="_blank" rel="noopener">Hiring manager</a>` : ""}
       <button class="btn small" data-ja="track">Track</button>
       <button class="btn small ghost" data-ja="verify">Check it's still open</button>
       <button class="btn small ghost" data-ja="desc" aria-expanded="false">Details</button>
@@ -1707,6 +1711,76 @@ function searchLink(q) {
   return "";
 }
 
+// ---- Your own LinkedIn connections (from LinkedIn's "Get a copy of your data" export) ----
+// LinkedIn offers no way to see other people's connections. This only uses YOUR export, kept on this computer.
+function parseCSV(text) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+function parseConnectionsCSV(text) {
+  const rows = parseCSV(text.replace(/^﻿/, ""));
+  const h = rows.findIndex((r) => r.some((c) => /^first name$/i.test(c.trim())));
+  if (h < 0) throw new Error("That doesn't look like LinkedIn's Connections.csv (no “First Name” column).");
+  const head = rows[h].map((c) => c.trim().toLowerCase());
+  const at = (n) => head.indexOf(n);
+  const [fi, li, ui, ci, pi, di] = [at("first name"), at("last name"), at("url"), at("company"), at("position"), at("connected on")];
+  return rows.slice(h + 1).filter((r) => (r[fi] || r[li] || "").trim()).map((r) => ({ name: `${(r[fi] || "").trim()} ${(r[li] || "").trim()}`.trim(), url: (r[ui] || "").trim(), company: (r[ci] || "").trim(), position: (r[pi] || "").trim(), connectedOn: (r[di] || "").trim() }));
+}
+const normCo = (s) => String(s || "").toLowerCase().replace(/\b(inc|llc|ltd|corp|corporation|co|company|gmbh|the)\b\.?/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+function connectionsAt(company) {
+  const c = normCo(company);
+  if (c.length < 2) return [];
+  return (S.connections.items || []).filter((p) => { const pc = normCo(p.company); return pc && (pc === c || pc.startsWith(`${c} `) || c.startsWith(`${pc} `)); });
+}
+const linkedinPeopleUrl = (kw) => `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(kw)}`;
+function connectionsCardHTML() {
+  const n = S.connections.items.length, co = S.ui.job.company;
+  const hits = connectionsAt(co);
+  if (!n) return `<div class="card"><h2>Your LinkedIn connections</h2>
+    <p class="small muted" style="margin-top:0">LinkedIn doesn't let anyone (this app included) see other people's connections. You can see <b>your own</b>: export them once and this app will flag who you already know at each company. The file stays on this computer.</p>
+    <ol class="small" style="padding-left:18px;margin:6px 0 10px"><li>LinkedIn → Settings → Data privacy → <b>Get a copy of your data</b></li><li>Tick <b>Connections</b>, request the archive, download it when the email arrives</li><li>Upload <b>Connections.csv</b> here</li></ol>
+    <input type="file" id="connFile" accept=".csv,text/csv"></div>`;
+  return `<div class="card"><h2>Your LinkedIn connections <span class="hint">${n.toLocaleString()} imported${S.connections.importedAt ? ` · ${ago(S.connections.importedAt)}` : ""}</span></h2>
+    ${co ? (hits.length ? `<p class="small" style="margin-top:0"><b>${hits.length}</b> of your connections work at <b>${esc(co)}</b>:</p><ul class="list">${hits.slice(0, 12).map((p, i) => `<li class="row"><div class="grow"><b>${esc(p.name)}</b><div class="small muted">${esc(p.position)}${p.connectedOn ? ` · connected ${esc(p.connectedOn)}` : ""}</div></div>${p.url ? `<a class="btn small ghost" href="${esc(p.url)}" target="_blank" rel="noopener">Profile</a>` : ""}<button class="btn small" data-conn-draft="${i}">Draft ask</button></li>`).join("")}</ul>` : `<p class="small muted" style="margin-top:0">None of your connections list <b>${esc(co)}</b>. Try <a href="${esc(linkedinPeopleUrl(`${co}`))}" target="_blank" rel="noopener">LinkedIn people at ${esc(co)}</a> for 2nd-degree routes.</p>`) : `<p class="small muted" style="margin-top:0">Pick a job to see who you already know at that company.</p>`}
+    <div class="row" style="margin-top:8px"><label class="btn small ghost" style="cursor:pointer">Replace file<input type="file" id="connFile" accept=".csv,text/csv" hidden></label><button class="btn small ghost danger" id="connClear">Remove</button></div></div>`;
+}
+function bindConnections(main) {
+  $("#connFile", main)?.addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      const items = parseConnectionsCSV(await f.text());
+      if (!items.length) throw new Error("No connections found in that file.");
+      S.connections = { items, importedAt: new Date().toISOString() };
+      await save("connections", true);
+      toast(`Imported ${items.length.toLocaleString()} connections`);
+      rerender();
+    } catch (err) { toast(err.message, "bad"); }
+  });
+  $("#connClear", main)?.addEventListener("click", async () => {
+    if (!confirm("Remove your imported connections from this app?")) return;
+    S.connections = { items: [], importedAt: "" };
+    await save("connections", true);
+    rerender();
+  });
+  $$("[data-conn-draft]", main).forEach((b) => b.addEventListener("click", () => {
+    const p = connectionsAt(S.ui.job.company)[+b.dataset.connDraft];
+    if (!p) return;
+    S.ui.outreach = { channel: "LinkedIn message", stage: "ask for a referral (after rapport)", recipient: p.name, context: `1st-degree connection${p.connectedOn ? ` since ${p.connectedOn}` : ""}. Works at ${p.company} as ${p.position}.`, goal: `ask if they'd be open to referring me or sharing how their team hires`, company: S.ui.job.company, jobTitle: S.ui.job.title };
+    S.ui.netTab = "outreach";
+    rerender();
+  }));
+}
+
 view("networking", "Networking", (main) => {
   const tab = S.ui.netTab || "plan";
   const o = S.ui.outreach ||= { channel: "LinkedIn connection note", stage: "first contact", recipient: "", context: "", goal: "", company: "", jobTitle: "" };
@@ -1715,7 +1789,7 @@ view("networking", "Networking", (main) => {
   ${tab === "plan" ? `<div class="split"><div class="card"><h2>For which job?</h2>${jobPickerHTML("net", { compact: true })}
       <div class="field"><label>People you already know <span class="hint">schools, past employers, clients, communities</span></label><textarea id="netConn" placeholder="SCAD 2019; worked with Jen at Northwind; member of Motion Design Slack">${esc(S.ui.netConn || "")}</textarea></div>
       <button class="btn primary" id="planRun"><span class="ai-dot"></span>Build my referral plan</button></div>
-    <div>${slotHTML("referral")}</div></div>` : `
+    <div class="stack">${connectionsCardHTML()}${slotHTML("referral")}</div></div>` : `
     <div class="split"><div class="card"><h2>Message</h2>
       <div class="grid cols-2"><div class="field"><label>Channel</label><select id="oChannel">${CHANNELS.map(([c]) => `<option ${o.channel === c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
       <div class="field"><label>Stage</label><select id="oStage">${["first contact", "follow-up (no reply)", "ask for a referral (after rapport)", "thank-you after a chat", "thank-you after interview", "check in with a recruiter"].map((s) => `<option ${o.stage === s ? "selected" : ""}>${s}</option>`).join("")}</select></div></div>
@@ -1728,10 +1802,13 @@ view("networking", "Networking", (main) => {
   $$("[data-nt]", main).forEach((b) => b.addEventListener("click", () => { S.ui.netTab = b.dataset.nt; rerender(); }));
   if (tab === "plan") {
     bindJobPicker(main);
+    bindConnections(main);
     $("#netConn").addEventListener("input", (e) => (S.ui.netConn = e.target.value));
     $("#planRun").addEventListener("click", () => {
       if (!hasJob() && !S.ui.job.company) return toast("Add the job (or at least the company) first.", "bad");
-      runAI("referral", "referralPlan", { job: jobForAI(), options: { connections: S.ui.netConn } }, { label: "Planning who to reach and how…", expect: 60 });
+      const known = connectionsAt(S.ui.job.company).slice(0, 15).map((p) => `${p.name}, ${p.position} at ${p.company} (1st-degree LinkedIn connection)`).join("\n");
+      const connections = [S.ui.netConn, known].filter(Boolean).join("\n");
+      runAI("referral", "referralPlan", { job: jobForAI(), options: { connections } }, { label: "Planning who to reach and how…", expect: 60 });
     });
   } else {
     const map = { oChannel: "channel", oStage: "stage", oRecipient: "recipient", oContext: "context", oGoal: "goal", oCompany: "company", oJob: "jobTitle" };
@@ -2020,10 +2097,12 @@ view("settings", "Settings", async (main) => {
       ${(S.status.searchProviders || []).map((p) => `<div data-sprov="${p.id}" ${(s.searchProvider || "duckduckgo") === p.id ? "" : "hidden"}>${p.keyed ? keyField(p.keyField, `${p.label} key`, esc(p.note), p.help) : `<div class="hint">${esc(p.note)}</div>`}</div>`).join("")}
     </div>
     <div class="card"><h2>Job search keys <span class="hint">all optional, all free tiers</span></h2>
-      <div class="grid cols-2">
+      <div class="grid cols-3">
         <div class="field"><label>Adzuna app ID <a class="hint" href="https://developer.adzuna.com/" target="_blank" rel="noopener">get one ↗</a></label><input type="text" name="adzunaAppId" value="${esc(s.adzunaAppId)}"></div>
         ${keyField("adzunaAppKey", "Adzuna app key", "")}
         <div class="field"><label>Adzuna country</label><select name="adzunaCountry">${["us", "gb", "ca", "au", "de", "fr", "nl", "in", "nz", "sg", "za", "at", "be", "br", "ch", "es", "it", "mx", "pl"].map((c) => `<option ${s.adzunaCountry === c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
+      </div>
+      <div class="grid cols-2" style="margin-top:14px">
         ${keyField("rapidApiKey", "RapidAPI key (JSearch)", "Subscribe to JSearch's free plan on RapidAPI. Covers LinkedIn, Indeed, Glassdoor, ZipRecruiter via Google for Jobs.", "https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch")}
         ${keyField("usajobsKey", "USAJOBS key", "", "https://developer.usajobs.gov/apirequest/")}
         <div class="field"><label>USAJOBS email <span class="hint">the one you registered with</span></label><input type="email" name="usajobsEmail" value="${esc(s.usajobsEmail)}"></div>
