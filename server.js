@@ -9,7 +9,7 @@ import { analyze } from "./lib/ats.js";
 import { findAiTells, findSkills, norm, AI_TELLS } from "./lib/text.js";
 import { parseConnections, referralCandidates, keepSourced, overview, buildContext, matchCompany, rankConnections, leadQuality, RELATIONSHIPS, LEAD_STATUSES } from "./lib/network.js";
 import { usageFor, keyId } from "./lib/usage.js";
-import { readCompanySite } from "./lib/sitepage.js";
+import { readCompanySite, readLinkedInPage } from "./lib/sitepage.js";
 import { searchJobs, verifyPosting, pruneClosed, assess, SOURCE_INFO, AGENCY_DIRECTORY } from "./lib/jobs.js";
 import { experienceYears } from "./lib/fit.js";
 import { parseUpload, resumeToDocx, coverLetterToDocx, resumeToText } from "./lib/files.js";
@@ -463,14 +463,21 @@ route("GET", /^\/api\/hidden\/sources$/, () => ({ sources: HIDDEN_SOURCES }));
  */
 async function loadSite(input) {
   const out = { sources: [], error: "" };
-  if (!String(input.companyUrl || "").trim()) { delete input.siteOnly; return out; }
-  try {
-    const site = await readCompanySite(input.companyUrl);
-    input.siteText = site.text;
-    out.sources = site.pages.map((p) => ({ title: p.title || p.url, url: p.url }));
-  } catch (e) {
-    out.error = String(e.message || e);
-    if (input.siteOnly) throw fail(400, `Couldn't read that website: ${out.error}`, "SITE_UNREADABLE");
+  const web = String(input.companyUrl || "").trim(), li = String(input.linkedinUrl || "").trim();
+  if (!web && !li) { delete input.siteOnly; return out; }
+  const texts = [], errors = [];
+  for (const [value, read] of [[web, readCompanySite], [li, readLinkedInPage]]) {
+    if (!value) continue;
+    try {
+      const site = await read(value);
+      texts.push(site.text);
+      out.sources.push(...site.pages.map((p) => ({ title: p.title || p.url, url: p.url })));
+    } catch (e) { errors.push(String(e.message || e)); }
+  }
+  if (texts.length) input.siteText = texts.join("\n\n");
+  out.error = errors.join(" ");
+  if (!texts.length) {
+    if (input.siteOnly) throw fail(400, `Couldn't read ${li && !web ? "that LinkedIn page" : "that website"}: ${out.error}`, "SITE_UNREADABLE");
     delete input.siteOnly;
   }
   return out;
@@ -495,10 +502,10 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
     const cache = read("companies", {}) || {};
     const ck = key(input.company);
     const hit = cache[ck];
-    if (hit && !input.refresh && !input.companyUrl && Date.now() - new Date(hit.fetchedAt).getTime() < COMPANY_TTL) return { ...hit, cached: true };
+    if (hit && !input.refresh && !input.companyUrl && !input.linkedinUrl && Date.now() - new Date(hit.fetchedAt).getTime() < COMPANY_TTL) return { ...hit, cached: true };
     const site = await loadSite(input);
     const r = await fn(input);
-    const entry = { data: r.data, sources: [...(r.sources || []), ...site.sources], fetchedAt: new Date().toISOString(), model: r.model, ...(input.companyUrl ? { siteUrl: String(input.companyUrl).trim() } : {}), ...(site.error ? { siteError: site.error } : {}), ...(r.fellBackToSite ? { fellBackToSite: r.fellBackToSite } : {}) };
+    const entry = { data: r.data, sources: [...(r.sources || []), ...site.sources], fetchedAt: new Date().toISOString(), model: r.model, ...((input.companyUrl || input.linkedinUrl) ? { siteUrl: [input.companyUrl, input.linkedinUrl].map((x) => String(x || "").trim()).filter(Boolean).join(" ") } : {}), ...(site.error ? { siteError: site.error } : {}), ...(r.fellBackToSite ? { fellBackToSite: r.fellBackToSite } : {}) };
     write("companies", { ...(read("companies", {}) || {}), [ck]: entry });
     return { ...entry, cached: false, usage: r.usage };
   }
@@ -507,10 +514,10 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
     const cache = read("briefs", {}) || {};
     const ck = key(input.company);
     const hit = cache[ck];
-    if (hit && !input.refresh && !input.companyUrl && Date.now() - new Date(hit.fetchedAt).getTime() < COMPANY_TTL) return { ...hit, cached: true };
+    if (hit && !input.refresh && !input.companyUrl && !input.linkedinUrl && Date.now() - new Date(hit.fetchedAt).getTime() < COMPANY_TTL) return { ...hit, cached: true };
     const site = await loadSite(input);
     const r = await fn(input);
-    const entry = { data: r.data, sources: [...(r.sources || []), ...site.sources], fetchedAt: new Date().toISOString(), model: r.model, ...(input.companyUrl ? { siteUrl: String(input.companyUrl).trim() } : {}), ...(site.error ? { siteError: site.error } : {}), ...(r.fellBackToSite ? { fellBackToSite: r.fellBackToSite } : {}) };
+    const entry = { data: r.data, sources: [...(r.sources || []), ...site.sources], fetchedAt: new Date().toISOString(), model: r.model, ...((input.companyUrl || input.linkedinUrl) ? { siteUrl: [input.companyUrl, input.linkedinUrl].map((x) => String(x || "").trim()).filter(Boolean).join(" ") } : {}), ...(site.error ? { siteError: site.error } : {}), ...(r.fellBackToSite ? { fellBackToSite: r.fellBackToSite } : {}) };
     write("briefs", { ...cache, [ck]: entry });
     return { ...entry, cached: false, usage: r.usage };
   }

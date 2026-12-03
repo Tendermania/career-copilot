@@ -1744,12 +1744,15 @@ function jobCardHTML(j) {
   const when = v?.checkedAt ? ` · checked ${ago(v.checkedAt)}` : "";
   const vBadge = v ? `<span class="badge ${v.status === "open" ? "good" : v.status === "closed" || v.status === "likely-closed" ? "bad" : ""}" title="${esc(v.reason)}">${v.status === "open" ? `Open${when}` : v.status === "closed" ? "Closed" : v.status === "likely-closed" ? "Likely closed" : v.status === "checking" ? "Checking…" : "Couldn't confirm it's open"}</span>` : "";
   const typeClass = /Contract|Freelance|Temporary/.test(j.type) ? "warn" : j.type === "Full-time" ? "good" : "";
+  // Worked out at render time from the posting date, so it disappears on its own once the post is 3 days old.
+  const early = j.postedAt && Date.now() - new Date(j.postedAt).getTime() < 3 * 86400000 && Date.now() >= new Date(j.postedAt).getTime() - 3600000;
+  const earlyBadge = early ? `<span class="early" title="Posted ${esc(ago(j.postedAt))}. Applying early tends to help.">✦ Early applicant opportunity</span>` : "";
   const tr = trackedFor(j);
   const applied = tr && tr.status !== "saved";
   const trBadge = tr ? `<span class="badge ${applied ? "good" : "accent"}">${applied ? `${STATUS_LABEL[tr.status]}${tr.appliedAt ? ` ${fmtDate(tr.appliedAt)}` : ""}` : "In tracker"}</span>` : "";
   return `<article class="card job" data-job="${esc(j.id)}">
     <div><h3><a href="${esc(j.applyUrl || j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a></h3>
-      <div class="meta"><b>${esc(j.company)}</b><span>${esc(j.location || "")}</span><span>${j.postedAt ? ago(j.postedAt) : esc(j.postedText || "date unknown")}</span></div>
+      <div class="meta"><b>${esc(j.company)}</b><span>${esc(j.location || "")}</span><span>${j.postedAt ? ago(j.postedAt) : esc(j.postedText || "date unknown")}</span>${earlyBadge}</div>
       ${payHTML(j)}
       <div class="row" style="margin-top:8px;gap:6px"><span class="badge ${typeClass}">${esc(j.type)}</span>${regionBadge(j)}${employerBadge(j)}${levelOf(j).id !== "unknown" ? `<span class="badge ${levelOf(j).rank >= 3 ? "warn" : "accent"}" title="${esc(levelOf(j).why)}">${esc(levelOf(j).label)}</span>` : ""}${j.remote ? '<span class="badge info">Remote</span>' : ""}${j.hidden ? '<span class="badge accent" title="Found in a post or thread, not on a job board">Hidden find</span>' : ""}<span class="badge">${esc(j.source)}${j.via ? ` · ${esc(j.via)}` : ""}</span>${(j.alsoOn || []).length ? `<span class="badge" title="Also listed on">also on ${esc(j.alsoOn.join(", "))}</span>` : ""}${vBadge}${trBadge}</div>
       ${(j.applyOptions || []).length ? `<div class="small muted" style="margin-top:6px">Apply on: ${j.applyOptions.slice(0, 6).map((o) => `<a href="${esc(o.url)}" target="_blank" rel="noopener"${/linkedin/i.test(o.publisher) ? ' style="font-weight:600"' : ""}>${esc(o.publisher || "link")}${o.direct ? " ★" : ""}</a>`).join(" · ")}</div>` : ""}
@@ -2017,7 +2020,7 @@ slots.jobs = {
     return `<div class="card">
       <div class="row small" style="margin-bottom:8px"><b>${r.jobs.length} open jobs</b><span class="muted">${r.restored ? `from your last search (${ago(r.at)}). Search again for fresh results.` : `searched ${r.total ?? "?"} postings · dropped ${r.dropped?.stale || 0} old, ${r.dropped?.expired || 0} expired, ${r.dropped?.closed || 0} closed, ${r.dropped?.offTopic || 0} off-topic`}</span></div>
       ${r.restored ? (r.freshened === "checking" ? `<p class="small muted"><span class="spinner" style="display:inline-block;width:12px;height:12px;border-width:2px;vertical-align:-2px;margin-right:6px"></span>Opening these postings again to make sure they are still live…</p>` : r.freshened === "done" ? `<p class="small muted">Re-checked just now${r.closedRemoved ? `: removed ${r.closedRemoved} posting${r.closedRemoved > 1 ? "s" : ""} that closed since your last search` : ": the top matches are all still open"}.</p>` : "") : r.verified ? `<p class="small muted">The top ${r.verified} matches were opened just now to confirm they are still accepting applications${r.dropped?.closed ? `; ${r.dropped.closed} that had closed were removed` : ""}.</p>` : ""}
-      ${st.length ? `<div class="chips" style="margin-bottom:10px">${st.map(([id, s]) => `<span class="chip ${s.ok ? "" : "bad"}" title="${esc(s.error || "")}">${esc((S.status.sources.find((x) => x.id === id) || {}).name || id)}: ${s.ok ? s.count : "failed"}</span>`).join("")}</div>` : ""}
+      ${st.length ? `<div class="chips" style="margin-bottom:10px">${st.map(([id, s]) => `<span class="chip ${s.ok ? "" : "bad"}" title="${esc(s.error || "")}">${esc((S.status.sources.find((x) => x.id === id) || {}).name || id)}: ${s.ok ? s.count : `failed${s.error ? ` (${esc(String(s.error).slice(0, 90))})` : ""}`}</span>`).join("")}</div>` : ""}
       ${st.some(([, s]) => !s.ok) ? `<p class="small muted">Failed sources are usually temporary (site down or rate limit). Hover a red chip for the reason.</p>` : ""}
       <div class="grid cols-4" id="jobFilters">
         <div class="field"><label>Type</label><select data-f="type"><option value="">All types</option>${JOB_TYPES.map((t) => `<option ${fl.type === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
@@ -2069,7 +2072,8 @@ view("companies", "Companies", (main, params) => {
   <div class="card"><div class="grid cols-3">
     <div class="field"><label>Company</label><input type="text" id="coName" value="${esc(S.ui.company || "")}" placeholder="e.g. Buck, Duolingo"></div>
     <div class="field"><label>Role <span class="hint">optional</span></label><input type="text" id="coRole" value="${esc(S.ui.companyRole || "")}"></div>
-    <div class="field" style="grid-column:1 / -1"><label>Company website <span class="hint">optional: I read its About / Values pages myself, as well as or instead of searching</span></label><div class="row" style="flex-wrap:nowrap"><input type="text" id="coUrl" value="${esc(S.ui.companyUrl || "")}" placeholder="acme.com"><label class="check" style="margin:0;white-space:nowrap"><input type="checkbox" id="coSiteOnly" ${S.ui.companySiteOnly ? "checked" : ""}>Only this site</label></div></div>
+    <div class="field" style="grid-column:1 / -1"><label>Company website <span class="hint">optional: I read its About / Values pages myself, as well as or instead of searching</span></label><div class="row" style="flex-wrap:nowrap"><input type="text" id="coUrl" value="${esc(S.ui.companyUrl || "")}" placeholder="acme.com"><label class="check" style="margin:0;white-space:nowrap"><input type="checkbox" id="coSiteOnly" ${S.ui.companySiteOnly ? "checked" : ""}>Only these pages</label></div>
+      <input type="text" id="coLi" style="margin-top:6px" value="${esc(S.ui.companyLinkedin || "")}" placeholder="linkedin.com/company/acme (optional, for companies without a site)"></div>
     <div style="grid-column:1 / -1">${webPickerHTML()}</div>
     <div class="field" style="align-self:end"><div class="row"><button class="btn primary" id="coRun"><span class="ai-dot"></span>Research</button><label class="check" style="margin:0"><input type="checkbox" id="coFresh">Ignore cache</label></div></div>
   </div></div>
@@ -2080,8 +2084,8 @@ view("companies", "Companies", (main, params) => {
     if (!company) return toast("Enter a company name.", "bad");
     S.ui.company = company;
     S.ui.companyRole = $("#coRole").value.trim();
-    S.ui.companyUrl = $("#coUrl").value.trim(); S.ui.companySiteOnly = $("#coSiteOnly").checked;
-    runAI("company", "companyResearch", { company, role: S.ui.companyRole, refresh, companyUrl: S.ui.companyUrl, siteOnly: !!(S.ui.companySiteOnly && S.ui.companyUrl) }, {
+    S.ui.companyUrl = $("#coUrl").value.trim(); S.ui.companyLinkedin = $("#coLi").value.trim(); S.ui.companySiteOnly = $("#coSiteOnly").checked;
+    runAI("company", "companyResearch", { company, role: S.ui.companyRole, refresh, companyUrl: S.ui.companyUrl, linkedinUrl: S.ui.companyLinkedin, siteOnly: !!(S.ui.companySiteOnly && (S.ui.companyUrl || S.ui.companyLinkedin)) }, {
       label: `Researching ${company} across review sites and news…`, expect: 90,
       onDone: async () => { S.companies = (await api("GET", "/api/state/companies").catch(() => S.companies)) || {}; },
     });
@@ -2894,8 +2898,10 @@ view("cover", "Cover Letters", (main) => {
       <div class="field"><label>Why this job?<span class="hint block">Your hook: a project of theirs, a connection, a reason</span></label><textarea data-co="hook" style="min-height:70px">${esc(o.hook)}</textarea></div>
       ${S.profile.interests?.length ? `<label>Weave in my interests <span class="hint">only where they honestly connect</span></label><div class="checks" style="margin-bottom:12px">${S.profile.interests.map((i) => `<label class="check"><input type="checkbox" data-ci="${esc(i.id)}" ${(o.interestIds || []).includes(i.id) ? "checked" : ""}>${esc(i.title)}</label>`).join("")}</div>` : `<p class="small muted"><a href="#/interests">Add interests</a> to weave your own story into letters.</p>`}
       <div class="field"><label>Anything else <span class="hint">optional</span></label><input type="text" data-co="notes" value="${esc(o.notes)}" placeholder="Mention I can start in January"></div>
-      <div class="field"><label>Company website <span class="hint">optional: I read its About / Values pages myself</span></label><input type="text" data-co="companyUrl" value="${esc(o.companyUrl || "")}" placeholder="acme.com or acme.com/about"><div class="hint">Use this when searching can't find the company, or to make sure the letter reflects what they say about themselves. It's used together with the web research, and on its own if the search fails.</div></div>
-      <label class="check" style="margin-bottom:12px"><input type="checkbox" data-co-siteonly ${o.siteOnly ? "checked" : ""}>Use only this website (skip web search)</label>
+      <div class="field"><label>Company website <span class="hint">optional: I read its About / Values pages myself</span></label><input type="text" data-co="companyUrl" value="${esc(o.companyUrl || "")}" placeholder="acme.com or acme.com/about"></div>
+      <div class="field"><label>Company LinkedIn page <span class="hint">optional: for companies without a website</span></label><input type="text" data-co="linkedinUrl" value="${esc(o.linkedinUrl || "")}" placeholder="linkedin.com/company/acme"><div class="hint">LinkedIn only shows a short public summary to apps that aren't signed in, and sometimes blocks them entirely. If it can't be read you'll be told, and the letter falls back to web research.</div></div>
+      <div class="field" style="margin-top:-6px"><div class="hint">Use this when searching can't find the company, or to make sure the letter reflects what they say about themselves. It's used together with the web research, and on its own if the search fails.</div></div>
+      <label class="check" style="margin-bottom:12px"><input type="checkbox" data-co-siteonly ${o.siteOnly ? "checked" : ""}>Use only the website / LinkedIn page above (skip web search)</label>
       ${webPickerHTML()}
       <label class="check" style="margin-bottom:12px"><input type="checkbox" data-co-research ${o.research === false ? "" : "checked"}>Research the company's values and recent work first, and use it</label><p class="small muted" style="margin:-8px 0 12px 26px">A quick web search using the company name above. Results are saved for 14 days, and you can untick anything you don't want used.</p>
       <div class="row"><button class="btn primary" id="clRun"><span class="ai-dot"></span>Write cover letter</button><button class="btn" id="clResearch">Research only</button></div></div>
@@ -2916,10 +2922,10 @@ view("cover", "Cover Letters", (main) => {
     const company = (S.ui.job.company || "").trim();
     if (!company) { toast("Add the company name first so I know who to research.", "bad"); return null; }
     const have = S.results.brief;
-    const url = (o.companyUrl || "").trim();
+    const url = [o.companyUrl, o.linkedinUrl].map((x) => (x || "").trim()).filter(Boolean).join(" ");
     if (!force && have?.data && (have.siteUrl || "") === url && String(have.data.company || "").toLowerCase().includes(company.toLowerCase().slice(0, 12))) return have.data;
     S.ui.briefOff = [];
-    await runAI("brief", "companyBrief", { company, role: S.ui.job.title, refresh: force, companyUrl: url, siteOnly: !!(o.siteOnly && url) }, { label: url && o.siteOnly ? `Reading ${url}…` : `Researching ${company}'s values and recent work…`, expect: 60 });
+    await runAI("brief", "companyBrief", { company, role: S.ui.job.title, refresh: force, companyUrl: (o.companyUrl || "").trim(), linkedinUrl: (o.linkedinUrl || "").trim(), siteOnly: !!(o.siteOnly && url) }, { label: url && o.siteOnly ? `Reading ${url}…` : `Researching ${company}'s values and recent work…`, expect: 60 });
     return S.results.brief?.data?.hooks ? S.results.brief.data : null;
   };
   const withHooks = (b) => (b ? { ...b, hooks: (b.hooks || []).filter((_, i) => !(S.ui.briefOff || []).includes(i)) } : null);
@@ -2928,7 +2934,7 @@ view("cover", "Cover Letters", (main) => {
     if (!hasJob()) return toast("Paste the job description first.", "bad");
     S.ui.coverDocId = null;
     let brief = null;
-    if ((o.research !== false || (o.companyUrl || "").trim()) && (S.ui.job.company || "").trim()) {
+    if ((o.research !== false || (o.companyUrl || "").trim() || (o.linkedinUrl || "").trim()) && (S.ui.job.company || "").trim()) {
       brief = await getBrief(false);
       if (!brief) toast("Couldn't research the company, so the letter is written without it.", "bad");
     }
@@ -3074,7 +3080,7 @@ slots.cover = {
 };
 function siteNoticeHTML(r) {
   const out = [];
-  if (r.siteError) out.push(`<div class="notice warn small" style="margin-top:12px"><div class="grow">Couldn't read the company website you gave (${esc(r.siteError)}). This used web search only.</div></div>`);
+  if (r.siteError) out.push(`<div class="notice warn small" style="margin-top:12px"><div class="grow">Couldn't read the company page you gave (${esc(r.siteError)}). This used web search only.</div></div>`);
   if (r.fellBackToSite) out.push(`<div class="notice info small" style="margin-top:12px"><div class="grow">Web search failed (${esc(r.fellBackToSite)}), so this is based on the company website you gave.</div></div>`);
   return out.join("");
 }
