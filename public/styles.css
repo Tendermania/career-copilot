@@ -606,7 +606,10 @@ img.logo { background: none; box-shadow: none; object-fit: contain; }
 .webpick { margin: 10px 0 12px; }
 
 /* Early applicant opportunity: posted within the last 3 days */
-.early { display: inline-flex; align-items: center; gap: 4px; font-size: .74rem; font-weight: 700; letter-spacing: .03em; padding: 2px 10px; border-radius: 99px; color: var(--accent); background: linear-gradient(110deg, var(--accent-soft) 40%, color-mix(in srgb, var(--accent-soft) 40%, #fff) 50%, var(--accent-soft) 60%); background-size: 200% 100%; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); animation: earlyShine 3.5s ease-in-out infinite; }
+.early { display: inline-flex; align-items: center; gap: 4px; font-size: .76rem; font-weight: 700; letter-spacing: .02em; padding: 2px 10px; border-radius: 99px; color: var(--early-ink); background: linear-gradient(110deg, var(--early-bg) 35%, var(--early-glint) 50%, var(--early-bg) 65%); background-size: 250% 100%; border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); animation: earlyShine 4s ease-in-out infinite; }
+:root { --early-ink: #3b1fb8; --early-bg: #e4deff; --early-glint: #f3f0ff; }
+:root[data-theme="dark"] { --early-ink: #f1edff; --early-bg: #4a3a96; --early-glint: #6a56c8; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --early-ink: #f1edff; --early-bg: #4a3a96; --early-glint: #6a56c8; } }
 @keyframes earlyShine { from { background-position: 150% 0; } to { background-position: -50% 0; } }
 @media (prefers-reduced-motion: reduce) { .early { animation: none; } }
 
@@ -617,4 +620,4 @@ img.logo { background: none; box-shadow: none; object-fit: contain; }
 .followup .link { font-size: .74rem; font-weight: 600; }
 @keyframes fuPulse { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 25%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .followup { animation: none; } }
-.rs-subline { margin: 0; }
+.rs-sub { margin: 0; }

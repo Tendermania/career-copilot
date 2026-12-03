@@ -90,7 +90,7 @@ const fileSafe = (s) => String(s || "document").replace(/[^\w.-]+/g, "-").replac
 const S = {
   status: { aiReady: false, ai: { provider: "claude", label: "Claude", webSearch: true }, sources: [], aiTells: [] },
   profile: null, resumes: { activeId: null, items: [] }, tracker: { items: [] }, savedJobs: { items: [] }, documents: { items: [] }, companies: {}, settings: null,
-  leads: { items: [], targets: [], dismissed: [], plan: null }, net: null,
+  leads: { items: [], targets: [], dismissed: [], plan: null }, net: null, targets: { items: [] },
   ui: { job: ls.get("job", { title: "", company: "", location: "", type: "", salary: "", url: "", description: "" }), resumeId: null, jobsTab: "results", lastHidden: ls.get("lastHidden", null), lastSearch: ls.get("lastSearch", null) },
   pending: {}, results: {}, errors: {},
 };
@@ -104,14 +104,14 @@ function save(key, now = false) {
 const saveJob = debounce(() => ls.set("job", S.ui.job), 300);
 
 async function loadAll() {
-  const [status, profile, resumes, tracker, savedJobs, documents, companies, leads] = await Promise.all([
+  const [status, profile, resumes, tracker, savedJobs, documents, companies, leads, targets] = await Promise.all([
     api("GET", "/api/status"), api("GET", "/api/state/profile"), api("GET", "/api/state/resumes"), api("GET", "/api/state/tracker"),
-    api("GET", "/api/state/saved-jobs"), api("GET", "/api/state/documents"), api("GET", "/api/state/companies"), api("GET", "/api/state/leads"),
+    api("GET", "/api/state/saved-jobs"), api("GET", "/api/state/documents"), api("GET", "/api/state/companies"), api("GET", "/api/state/leads"), api("GET", "/api/state/target-companies"),
   ]);
   Object.assign(S, {
     status, profile: profile || {}, resumes: resumes || { activeId: null, items: [] }, tracker: tracker || { items: [] },
     savedJobs: savedJobs || { items: [] }, documents: documents || { items: [] }, companies: companies || {},
-    leads: { items: [], targets: [], dismissed: [], plan: null, ...(leads || {}) },
+    leads: { items: [], targets: [], dismissed: [], plan: null, ...(leads || {}) }, targets: { items: [], ...(targets || {}) },
   });
   S.leads.items ||= [];
   S.profile.focuses ||= [];
@@ -418,7 +418,7 @@ function resumeBlocks(r, template = "original") {
     }
     items.forEach((it, idx) => {
       const gap = idx === 0 ? 0 : L?.itemGapPt != null && original ? L.itemGapPt : sp.gap;
-      let left, right = "", below = "", subline = "";
+      let left, right = "", below = "", sub = "";
       if (L?.mode === "labelled" && it.title && !it.organization && !it.dates && !it.bullets?.length) {
         add(`<div class="rb rs-label" style="padding-top:${idx ? 1 : 0}pt"><b>${esc(it.title)}:</b> ${esc(it.details)}</div>`);
         return;
@@ -427,14 +427,20 @@ function resumeBlocks(r, template = "original") {
         const fields = [...L.order, ...["title", "organization", "location"].filter((f) => !L.order.includes(f))];
         const boldSet = new Set(L.boldFields?.length ? L.boldFields : [L.order[0]]);
         const sepTxt = L.sep && L.sep.trim() === "|" ? " | " : L.sep || " | ";
-        const headFields = L.subFields?.length ? L.order : fields;
-        left = headFields.filter((f) => it[f]).map((f) => (boldSet.has(f) ? `<b>${esc(it[f])}</b>` : esc(it[f]))).join(esc(sepTxt));
-        if (L.subFields?.length) { const subTxt = L.subFields.filter((f) => it[f]).map((f) => esc(it[f])).join(esc(sepTxt)); if (subTxt) subline = L.subItalic === false ? subTxt : `<i>${subTxt}</i>`; }
+        const present = fields.filter((f) => it[f]);
         const place = L.datesPlacement || "right";
-        if (it.dates) {
-          if (place === "below") below = esc(it.dates);
-          else if (place === "inline") left += `${esc(sepTxt)}${esc(it.dates)}`;
-          else right = esc(it.dates);
+        if (present.length > 1) {
+          // Two rows: role (bold) with the dates right-aligned, then company | location in italics underneath.
+          left = `<b>${esc(it[present[0]])}</b>`;
+          sub = present.slice(1).map((f) => esc(it[f])).join(esc(sepTxt));
+          if (it.dates) { if (place === "below") below = esc(it.dates); else right = esc(it.dates); }
+        } else {
+          left = present.map((f) => (boldSet.has(f) ? `<b>${esc(it[f])}</b>` : esc(it[f]))).join(esc(sepTxt));
+          if (it.dates) {
+            if (place === "below") below = esc(it.dates);
+            else if (place === "inline") left += `${esc(sepTxt)}${esc(it.dates)}`;
+            else right = esc(it.dates);
+          }
         }
       } else if (original) {
         const ord = lay.datesRight ? lay.order.filter((k) => k !== "dates") : lay.order;
@@ -444,9 +450,9 @@ function resumeBlocks(r, template = "original") {
         left = [it.title && `<b>${esc(it.title)}</b>`, it.organization && esc(it.organization)].filter(Boolean).join(template === "modern" ? " — " : ", ");
         right = [it.location, it.dates].filter(Boolean).map(esc).join(" · ");
       }
-      const hasMore = !!(subline || below || it.details || it.bullets?.length);
+      const hasMore = !!(sub || below || it.details || it.bullets?.length);
       if (left || right) add(`<div class="rb rs-line" style="padding-top:${gap}pt"><span>${left}</span><span class="rs-right">${right}</span></div>`, hasMore);
-      if (subline) add(`<div class="rb rs-subline">${subline}</div>`, !!(below || it.details || it.bullets?.length));
+      if (sub) add(`<div class="rb rs-sub"><i>${sub}</i></div>`, !!(below || it.details || it.bullets?.length));
       if (below) add(`<div class="rb rs-dateline">${below}</div>`, !!(it.details || it.bullets?.length));
       if (it.details) add(`<p class="rb rs-details">${esc(it.details)}</p>`, !!it.bullets?.length);
       (it.bullets || []).forEach((b, bi) => add(`<ul class="rb rs-bullets"><li style="padding-top:${bi ? 1 : 2}pt">${esc(b)}</li></ul>`));
@@ -695,6 +701,7 @@ const ICONS = {
   evaluate: '<path d="M4 18l5-5 4 4 7-8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9h5v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   ats: '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.5 12l2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   jobs: '<rect x="3" y="7" width="18" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 7V5h6v2M3 12h18" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  targets: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
   companies: '<path d="M4 21V5l8-2v18M12 8h8v13M7 8h2M7 12h2M7 16h2M15 12h2M15 16h2M2 21h20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   networking: '<circle cx="6" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="6" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.3 10.8l7.4-3.6M8.3 13.2l7.4 3.6" stroke="currentColor" stroke-width="1.8"/>',
   cover: '<rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 7l9 6 9-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
@@ -705,7 +712,7 @@ const ICONS = {
 const VIEWS = {};
 const NAV = [
   ["Overview", ["dashboard", "profile", "interests", "resumes"]],
-  ["Apply", ["evaluate", "ats", "jobs", "companies"]],
+  ["Apply", ["evaluate", "ats", "jobs", "companies", "targets"]],
   ["Reach out", ["networking", "cover", "interview"]],
   ["Manage", ["tracker", "library", "settings"]],
 ];
@@ -725,9 +732,9 @@ function renderNav() {
   fp.closest("label").title = "Your active career focus. It sets your job-search roles, ATS keywords, AI writing context and the example text across the app. Switch it any time.";
 }
 
-const BUSY_MAP = { interests: ["angles", "voice"], evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], networking: ["referral", "outreach", "leadplan", "netplan", "rankconn", "referrers", "refmsgs"], cover: ["cover", "humanize", "brief", "revise"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
+const BUSY_MAP = { interests: ["angles", "voice"], evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], targets: ["tfit"], networking: ["referral", "outreach", "leadplan", "netplan", "rankconn", "referrers", "refmsgs"], cover: ["cover", "humanize", "brief", "revise"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
 function updateNavBusy() {
-  for (const el of $$("[data-busy]")) el.hidden = !(BUSY_MAP[el.dataset.busy] || []).some((k) => S.pending[k]);
+  for (const el of $$("[data-busy]")) el.hidden = !((BUSY_MAP[el.dataset.busy] || []).some((k) => S.pending[k]) || (el.dataset.busy === "targets" && Object.keys(S.pending).some((k) => k.startsWith("tf:"))));
 }
 
 function currentRoute() {
@@ -1054,7 +1061,7 @@ view("interests", "Interests & Voice", (main) => {
     <div class="card"><h2>My posts and writing</h2>
       <p class="small muted">Paste things you've actually written: social posts, replies, emails to friends, journal entries, a newsletter. Claude learns how you write and talk, and what you value, and uses it in everything it drafts. The more real and casual, the better.</p>
       <div class="grid cols-2"><div class="field"><label>Where from</label><select id="postSrc">${POST_SOURCES.map((x) => `<option ${pdraft.source === x ? "selected" : ""}>${x}</option>`).join("")}</select></div>
-      <div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" id="postMulti" ${pdraft.multi ? "checked" : ""}>Several posts, separated by a line with ---</label></div></div>
+      <div class="field" style="align-self:end"><label class="check" style="margin:0;min-height:38px"><input type="checkbox" id="postMulti" ${pdraft.multi ? "checked" : ""}>Several posts, separated by a line with ---</label></div></div>
       <div class="field"><label>Text</label><textarea id="postText" class="tall">${esc(pdraft.text)}</textarea></div>
       <div class="row"><button class="btn primary" id="postAdd">Add to my writing</button><span class="small muted">${p.posts.length} saved · ${totalWords.toLocaleString()} words${totalWords < 600 ? " (about 1,000+ words gives the best read)" : ""}</span></div>
       ${p.posts.length ? `<div id="postList" style="margin-top:12px">${p.posts.map((x) => `<details class="card" style="margin-top:8px;background:var(--surface-2)"><summary class="row" style="cursor:pointer;flex-wrap:nowrap"><span class="badge">${esc(x.source || "post")}</span><span class="grow small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.text.replace(/\s+/g, " ").slice(0, 110))}</span><span class="small muted">${wordCount(x.text)}w</span></summary>
@@ -2052,11 +2059,11 @@ slots.jobs = {
         <div class="field"><label>Posted by</label><select data-f="employer">${[["", "Anyone"], ["agencies", "Agencies, studios & staffing"], ["agency", "Creative agencies / studios"], ["staffing", "Staffing & recruiters"], ["direct", "Direct employers"]].map(([v, l]) => `<option value="${v}" ${fl.employer === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="field"><label>Platform <span class="hint">where it's listed</span></label><select data-f="platform"><option value="">All platforms</option>${platCounts.map(([n, c]) => `<option value="${esc(n)}" ${fl.platform === n ? "selected" : ""}>${esc(n)} (${c})</option>`).join("")}</select></div>
         <div class="field"><label>Source</label><select data-f="source"><option value="">All sources</option>${srcs.map((s) => `<option ${fl.source === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></div>
+        <div class="field"><label>Sort</label><select data-f="sort"><option value="fit">Best fit</option><option value="new" ${fl.sort === "new" ? "selected" : ""}>Newest</option></select></div>
+        <div class="field"><label>Highest level to show</label><select data-f="maxLevel"><option value="any">Any level</option>${LEVELS.filter((l) => l.rank >= 1 && l.rank <= 5).map((l) => `<option value="${l.id}" ${fl.maxLevel === l.id ? "selected" : ""}>${{ entry: "Entry / junior only", mid: "Up to mid-level (hide senior+)", senior: "Up to senior (hide lead+)", lead: "Up to lead (hide directors+)", director: "Up to director (hide VP+)" }[l.id]}</option>`).join("")}</select></div>
         <div class="field"><label>Posted within</label><select data-f="within"><option value="0">Any</option>${[1, 3, 7, 14, 30].map((d) => `<option value="${d}" ${+fl.within === d ? "selected" : ""}>${d} day${d > 1 ? "s" : ""}</option>`).join("")}</select></div>
         <div class="field"><label>Minimum fit: <span id="minFitV">${fl.minFit}</span></label><input type="range" min="0" max="90" step="5" value="${fl.minFit}" data-f="minFit" style="--p:${(fl.minFit / 90) * 100}%"></div>
-        <div class="field"><label>Highest level to show</label><select data-f="maxLevel"><option value="any">Any level</option>${LEVELS.filter((l) => l.rank >= 1 && l.rank <= 5).map((l) => `<option value="${l.id}" ${fl.maxLevel === l.id ? "selected" : ""}>${{ entry: "Entry / junior only", mid: "Up to mid-level (hide senior+)", senior: "Up to senior (hide lead+)", lead: "Up to lead (hide directors+)", director: "Up to director (hide VP+)" }[l.id]}</option>`).join("")}</select></div>
         <div class="field"><label>Level options</label><div><label class="check" style="margin:0 0 4px"><input type="checkbox" data-f="hideIntern" ${fl.hideIntern ? "checked" : ""}>Hide internships</label><label class="check" style="margin:0" title="Many postings never state a level. Untick to hide them."><input type="checkbox" data-f="showUnknown" ${fl.showUnknown ? "checked" : ""}>Include jobs that don't say</label></div></div>
-        <div class="field"><label>Sort</label><select data-f="sort"><option value="fit">Best fit</option><option value="new" ${fl.sort === "new" ? "selected" : ""}>Newest</option></select></div>
         <div class="field" style="grid-column:span 2"><label>Filter text</label><input type="search" data-f="text" value="${esc(fl.text)}" placeholder="${esc(fh("filter"))}"></div>
       </div>
       <div class="row"><span class="small muted" id="shownCount"></span><span class="grow"></span><button class="btn small" id="verifyAll">Re-check all shown</button></div>
@@ -2150,6 +2157,83 @@ slots.company = {
 function sourcesHTML(src) {
   return src?.length ? `<details style="margin-top:10px"><summary class="small" style="cursor:pointer">${src.length} sources</summary><ul class="plain small">${src.map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a></li>`).join("")}</ul></details>` : "";
 }
+
+// ================= Target companies =================
+const commitTargets = () => api("PUT", "/api/state/target-companies", S.targets).catch((e) => toast(e.message, "bad"));
+const VERDICT_CLASS = { strong: "good", good: "good", possible: "info", stretch: "warn", "long shot": "bad", unclear: "" };
+
+function targetFitHTML(t) {
+  const a = t.analysis;
+  if (!a) return "";
+  const d = a.data || {};
+  const li = (q) => `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(q)}`;
+  const c = a.contacts || { leads: [], connections: [] };
+  return `<div class="fit-out" style="margin-top:12px">
+    <div class="row" style="gap:10px;flex-wrap:wrap"><span class="badge ${VERDICT_CLASS[d.verdict] || ""}" style="font-size:.9rem">${esc(d.verdict || "unclear")}</span>${d.score != null ? `<b>${Math.round(d.score)}/100</b>` : `<span class="muted small">no score: not enough evidence</span>`}<span class="muted small">confidence: ${esc(d.confidence || "low")} · ${ago(a.fetchedAt)}</span></div>
+    <p>${esc(d.summary)}</p>
+    ${d.whatTheyHireFor && !/^not found$/i.test(d.whatTheyHireFor) ? `<h4>What they hire for</h4><p class="small">${esc(d.whatTheyHireFor)}</p>` : ""}
+    <div class="grid cols-2">
+      <div><h4>Where you're strong</h4>${(d.strengths || []).length ? `<ul class="plain small">${d.strengths.map((s) => `<li><b>${esc(s.point)}</b><div class="muted">${esc(s.evidence)}</div></li>`).join("")}</ul>` : `<p class="small muted">Nothing clearly shown in the data supplied.</p>`}</div>
+      <div><h4>Gaps</h4>${(d.gaps || []).length ? `<ul class="plain small">${d.gaps.map((g) => `<li>${sevBadge(g.severity)} <b>${esc(g.gap)}</b><div class="muted">${esc(g.howToClose)}</div></li>`).join("")}</ul>` : `<p class="small muted">No clear gaps found.</p>`}</div>
+    </div>
+    ${(d.bestEntryPoints || []).length ? `<h4>Best ways in</h4><ul class="plain small">${d.bestEntryPoints.map((e) => `<li><b>${esc(e.role)}</b>: ${esc(e.why)}</li>`).join("")}</ul>` : ""}
+    <h4>Who could help</h4>
+    ${c.leads.length || c.connections.length ? `<p class="small"><b>You already know:</b> ${[...c.leads.map((l) => `${esc(l.name)}${l.title ? ` (${esc(l.title)})` : ""}`), ...c.connections.map((x) => `${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>` : esc(x.name)}${x.position ? ` (${esc(x.position)})` : ""}`)].join(", ")}. <a href="#/networking">Open Networking</a></p>` : `<p class="small muted">Nobody in your leads or imported connections works here yet.</p>`}
+    ${(d.peopleToReach || []).length ? `<ul class="plain small">${d.peopleToReach.map((p) => `<li><b>${esc(p.whoToLookFor)}</b>: ${esc(p.why)} <a href="${esc(li(p.howToFind))}" target="_blank" rel="noopener">Search on LinkedIn ↗</a>${p.firstMessageIdea ? `<div class="muted">Opener idea: ${esc(p.firstMessageIdea)}</div>` : ""}</li>`).join("")}</ul>` : ""}
+    ${(d.nextSteps || []).length ? `<h4>Next steps</h4><ol class="small">${d.nextSteps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
+    <details style="margin-top:8px"><summary class="small" style="cursor:pointer">What this was based on</summary>
+      <p class="small"><b>Used:</b> ${esc((d.dataUsed || []).join("; ") || "nothing beyond your profile")}</p>
+      ${(d.dataMissing || []).length ? `<p class="small"><b>Missing (would sharpen it):</b> ${esc(d.dataMissing.join("; "))}</p>` : ""}
+      ${a.noWeb ? `<p class="small muted">Web search wasn't available, so nothing was looked up online.</p>` : ""}
+      ${sourcesHTML(a.sources)}</details>
+  </div>`;
+}
+
+view("targets", "Target companies", (main) => {
+  const items = S.targets.items ||= [];
+  const f = S.ui.tgDraft ||= { name: "", role: "", url: "", linkedin: "", notes: "" };
+  const mySite = S.ui.tfMySite !== false;
+  main.innerHTML = `${pageHead("Target companies", "Keep a list of places you want to work. For any of them, get an honest read on how well you fit, what's missing, and who to reach out to. It uses your resume, profile, and optionally your own site, plus whatever the app already knows about the company and your network.")}
+  <div class="card"><h2>Add a company</h2><form id="tgForm"><div class="grid cols-3">
+    <div class="field"><label>Company</label><input type="text" name="name" value="${esc(f.name)}" placeholder="e.g. Buck, Duolingo" required></div>
+    <div class="field"><label>Role or area <span class="hint">optional</span></label><input type="text" name="role" value="${esc(f.role)}" placeholder="e.g. Motion designer"></div>
+    <div class="field"><label>Company website <span class="hint">optional</span></label><input type="text" name="url" value="${esc(f.url)}" placeholder="acme.com"></div>
+    <div class="field"><label>Company LinkedIn page <span class="hint">optional</span></label><input type="text" name="linkedin" value="${esc(f.linkedin)}" placeholder="linkedin.com/company/acme"></div>
+    <div class="field" style="grid-column:span 2"><label>Why them? <span class="hint">optional, your words</span></label><input type="text" name="notes" value="${esc(f.notes)}" placeholder="What draws you to them"></div>
+  </div><div class="row"><button class="btn primary" type="submit">Add to my list</button></div></form></div>
+  <div class="card" style="margin-top:14px"><label class="check" style="margin:0"><input type="checkbox" id="tgMySite" ${mySite ? "checked" : ""}>Also read my own site or portfolio when checking fit <span class="hint">uses the first non-LinkedIn link in your Profile</span></label><div style="margin-top:8px">${webPickerHTML()}</div></div>
+  <div class="stack" style="margin-top:14px">${items.length ? items.map((t) => `<div class="card" data-tg="${esc(t.id)}">
+      <div class="card-head"><h2>${esc(t.name)}${t.role ? ` <span class="muted small">· ${esc(t.role)}</span>` : ""}</h2>
+        <div class="row" style="gap:6px"><button class="btn small primary" data-tgfit="${esc(t.id)}"><span class="ai-dot"></span>${t.analysis ? "Re-check my fit" : "Check my fit"}</button><a class="btn small ghost" href="#/companies?c=${encodeURIComponent(t.name)}&role=${encodeURIComponent(t.role || "")}">Company check</a><button class="btn small ghost danger" data-tgdel="${esc(t.id)}">Remove</button></div></div>
+      ${t.notes ? `<p class="small muted" style="margin:0">${esc(t.notes)}</p>` : ""}
+      <div data-slot="tf:${esc(t.id)}"></div>${S.pending[`tf:${t.id}`] ? "" : targetFitHTML(t)}
+    </div>`).join("") : `<div class="card empty">No companies yet. Add the ones you'd love to work for.</div>`}</div>`;
+  fillSlots(main);
+  $("#tgForm").addEventListener("input", (e) => { f[e.target.name] = e.target.value; });
+  $("#tgForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = f.name.trim();
+    if (!name) return;
+    if (items.some((t) => t.name.toLowerCase() === name.toLowerCase() && (t.role || "").toLowerCase() === f.role.trim().toLowerCase())) return toast("That company is already on your list.", "bad");
+    items.unshift({ id: uid(), name, role: f.role.trim(), url: f.url.trim(), linkedin: f.linkedin.trim(), notes: f.notes.trim(), addedAt: new Date().toISOString(), analysis: null });
+    S.ui.tgDraft = null;
+    commitTargets();
+    rerender();
+  });
+  $("#tgMySite").addEventListener("change", (e) => { S.ui.tfMySite = e.target.checked; });
+  main.addEventListener("click", (e) => {
+    const del = e.target.closest("[data-tgdel]");
+    if (del) { const t = items.find((x) => x.id === del.dataset.tgdel); if (t && confirm(`Remove ${t.name} from your list?`)) { S.targets.items = items.filter((x) => x !== t); commitTargets(); rerender(); } return; }
+    const b = e.target.closest("[data-tgfit]");
+    if (!b) return;
+    const t = items.find((x) => x.id === b.dataset.tgfit);
+    if (!t) return;
+    runAI(`tf:${t.id}`, "targetFit", { company: t.name, role: t.role, notes: t.notes, companyUrl: t.url, linkedinUrl: t.linkedin, checkMySite: S.ui.tfMySite !== false }, {
+      label: `Checking your fit for ${t.name}…`, expect: 90,
+      onDone: async (r) => { t.analysis = r; await commitTargets(); rerender(); },
+    });
+  });
+});
 
 // ================= Networking =================
 const CHANNELS = [["LinkedIn connection note", 300], ["LinkedIn message", 1900], ["Email", 0], ["Instagram / X DM", 600], ["Slack / Discord DM", 600]];
@@ -3619,6 +3703,9 @@ view("settings", "Settings", async (main) => {
     <div class="card"><h2>Job search keys <span class="hint">all optional; free-plan sources, check each provider's current limits</span></h2>
       <div class="grid cols-3">
         ${keyField("rapidApiKey", "RapidAPI key (JSearch)", "Free plan on RapidAPI, with a small monthly request limit. Covers LinkedIn, Indeed, Glassdoor, ZipRecruiter via Google for Jobs.", "https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch")}
+        <div class="field"><label>JSearch pages per search</label><select name="jsearchPages" style="max-width:260px">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${(s.jsearchPages || 1) === n ? "selected" : ""}>${n} page${n > 1 ? "s" : ""} (about ${n * 10} results)</option>`).join("")}</select><div class="hint">More pages means more LinkedIn, Indeed and Glassdoor results, but each page uses one request from your RapidAPI limit, and your plan's monthly total is shared across every search.</div></div>
+      </div>
+      <div class="grid cols-3" style="margin-top:14px">
         ${keyField("joobleApiKey", "Jooble API key", "Free key. International job aggregator.", "https://jooble.org/api/about")}
         ${keyField("findworkApiKey", "Findwork API key", "Free key. Tech, design and remote roles.", "https://findwork.dev/developers/")}
       </div>
@@ -3647,7 +3734,7 @@ view("settings", "Settings", async (main) => {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), followUpDays: Number(fd.get("followUpDays")) || 5, searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
+    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), followUpDays: Number(fd.get("followUpDays")) || 5, jsearchPages: Number(fd.get("jsearchPages")) || 1, searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
     const compat = (S.status.providers || []).filter((pv) => pv.id !== "claude");
     for (const pv of compat) { const m = fd.get(`${pv.id}Model`); if (m !== null) body[`${pv.id}Model`] = m; }
     for (const id of ["custom", "local"]) if (fd.get(`${id}BaseUrl`) !== null) body[`${id}BaseUrl`] = fd.get(`${id}BaseUrl`);
