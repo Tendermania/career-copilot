@@ -1,3 +1,4 @@
+import { LEVELS, levelOf, passesLevel, maxLevelFromText } from "./level.js";
 // Career Copilot UI. Vanilla JS, no build step. All data lives on your machine
 // (the local server writes to ./data); nothing here talks to third parties.
 
@@ -90,7 +91,7 @@ const S = {
   status: { aiReady: false, ai: { provider: "claude", label: "Claude", webSearch: true }, sources: [], aiTells: [] },
   profile: null, resumes: { activeId: null, items: [] }, tracker: { items: [] }, savedJobs: { items: [] }, documents: { items: [] }, companies: {}, settings: null,
   leads: { items: [], targets: [], dismissed: [], plan: null }, net: null,
-  ui: { job: ls.get("job", { title: "", company: "", location: "", type: "", salary: "", url: "", description: "" }), resumeId: null, jobsTab: "results", lastSearch: ls.get("lastSearch", null) },
+  ui: { job: ls.get("job", { title: "", company: "", location: "", type: "", salary: "", url: "", description: "" }), resumeId: null, jobsTab: "results", lastHidden: ls.get("lastHidden", null), lastSearch: ls.get("lastSearch", null) },
   pending: {}, results: {}, errors: {},
 };
 const STORE_KEYS = { profile: "profile", resumes: "resumes", tracker: "tracker", savedJobs: "saved-jobs", documents: "documents", leads: "leads" };
@@ -121,6 +122,20 @@ async function loadAll() {
 }
 const refreshStatus = async () => { S.status = await api("GET", "/api/status"); };
 
+const HINT_DEFAULT = { headline: "Motion Designer · 2D/3D · Rive & Lottie", craft: "Your craft. E.g. 2D/3D motion for brands and products, UI animation in Rive, editing.",
+  aboutExample: "- started in graphic design, moved to motion in 2019\n- love UI animation, did the Rive onboarding for X\n- want a small in-house team, remote", resumeName: "Motion resume 2026", jobTitle: "Motion Designer", filter: "e.g. Rive, games, NYC", recipient: "Sam Lee, Motion Lead at Duolingo" };
+/** Example text that follows the active focus (headline, placeholders, outreach examples…). */
+function fh(key) {
+  const f = activeFocus(), h = f.hints?.[key];
+  if (h) return h;
+  if (f.id === "motion" || !f.label) return HINT_DEFAULT[key];
+  const role = f.roles?.[0] || f.label, kw = (f.keywords || []).slice(0, 2);
+  return ({
+    headline: `${role}${kw.length ? " · " + kw.join(" & ") : ""}`, craft: `Your craft. What you do day to day as a ${role.toLowerCase()}.`,
+    aboutExample: `- how you got started in ${f.label.toLowerCase()}\n- the part of the work you love most\n- what kind of team you want, remote or not`, resumeName: `${f.label} resume 2026`, jobTitle: role,
+    filter: `e.g. ${kw.join(", ") || "a skill"}, remote`, recipient: `Sam Lee, hiring manager at a company you like`,
+  })[key] || HINT_DEFAULT[key];
+}
 const activeFocus = () => (S.profile.focuses || []).find((f) => f.id === S.profile.activeFocusId) || S.profile.focuses?.[0] || { label: "Motion graphics", roles: ["Motion Designer"], keywords: [] };
 const resumeById = (id) => S.resumes.items.find((r) => r.id === id);
 const activeResume = () => resumeById(S.resumes.activeId) || S.resumes.items[0] || null;
@@ -144,7 +159,7 @@ function loadingHTML(key, p) {
 
 function errorHTML(e) {
   if (e.code === "NO_API_KEY") {
-    return `<div class="notice info"><div class="grow"><b>${S.status.ai?.local ? "Local AI isn't set up yet." : `This needs an AI key (${esc(S.status.ai?.label || "Claude")}).`}</b><br>AI features use your own key (Claude or DeepSeek) or an AI running on this computer. Everything else (ATS check, job search, tracker) works without one.</div><a class="btn small primary" href="#/settings">${S.status.ai?.local ? "Set up" : "Add key"}</a></div>`;
+    return `<div class="notice info"><div class="grow"><b>This needs an AI key (${esc(S.status.ai?.label || "Claude")}).</b><br>AI features use your own key from any major provider (Claude, DeepSeek, ChatGPT, Gemini and more). Everything else (ATS check, job search, tracker) works without one.</div><a class="btn small primary" href="#/settings">Add key</a></div>`;
   }
   if (e.code === "NO_WEB_SEARCH") return `<div class="notice info"><div class="grow">${esc(e.message)}</div><a class="btn small" href="#/settings">Settings</a></div>`;
   if (e.code === "NO_RESUME") return `<div class="notice info"><div class="grow">${esc(e.message)}</div><a class="btn small" href="#/resumes">Go to Resumes</a></div>`;
@@ -189,6 +204,7 @@ async function runAI(key, task, body, { label = "Claude is working…", expect =
     S.results[key] = r;
     delete S.pending[key];
     await onDone?.(r);
+    try { archiveResult(task, r, body); } catch (err) { console.warn("Couldn't archive result:", err); }
   } catch (e) {
     if (e.name !== "AbortError") S.errors[key] = e;
   } finally {
@@ -311,23 +327,86 @@ function linkify(s) {
   return esc(t);
 }
 
-function renderResume(r, template = "original") {
-  if (!r) return "";
+// Per-template look. "original" takes its numbers from what was measured in the uploaded file.
+const TPL_DEFAULTS = {
+  original: { fs: 10.5, lh: 1.25, ff: "Calibri, Carlito, 'Segoe UI', Arial, sans-serif", margin: [54, 54, 54, 54], before: 10, after: 4, gap: 4, nameFs: 18, rule: true },
+  classic: { fs: 10.5, lh: 1.3, ff: "Georgia, 'Times New Roman', serif", margin: [54, 54, 54, 54], before: 12, after: 5, gap: 6, nameFs: 17, rule: true },
+  modern: { fs: 10.5, lh: 1.3, ff: "Arial, Helvetica, sans-serif", margin: [54, 54, 54, 54], before: 12, after: 5, gap: 6, nameFs: 18, rule: false },
+  compact: { fs: 9, lh: 1.22, ff: "Arial, Helvetica, sans-serif", margin: [36, 40, 36, 40], before: 8, after: 3, gap: 3, nameFs: 14, rule: true },
+};
+
+// Everything the preview needs to know about the page: size, margins, type, spacing.
+function pageSpec(r, template = "original") {
+  const d = TPL_DEFAULTS[template] || TPL_DEFAULTS.original;
+  const pg = template === "original" ? r?.format?.page : null;
+  const hd = template === "original" ? r?.format?.heading : null;
+  const A4 = pg?.size === "A4";
+  const wPt = pg?.widthPt || (A4 ? 595.3 : 612), hPt = pg?.heightPt || (A4 ? 841.9 : 792);
+  const m = pg?.margins ? [pg.margins.top, pg.margins.right, pg.margins.bottom, pg.margins.left] : d.margin;
+  const lhRaw = pg?.lineHeight;
+  return {
+    size: pg?.size || "Letter", wPt, hPt, margin: m,
+    fs: pg?.fontSizePt || d.fs, lh: lhRaw ? Math.max(1.05, lhRaw + 0.08) : d.lh,
+    ff: pg?.font ? fontStackClient(pg.font) : d.ff,
+    before: pg?.sectionBeforePt != null ? pg.sectionBeforePt : d.before, after: pg?.headingAfterPt != null ? pg.headingAfterPt : d.after,
+    nameFs: pg?.nameSizePt || d.nameFs, contactFs: pg?.contactSizePt || 0,
+    headerAlign: pg?.headerAlign || (template === "modern" ? "left" : "center"),
+    rule: hd ? hd.rule : d.rule, gap: d.gap, headBold: hd ? hd.bold !== false : true,
+  };
+}
+function fontStackClient(name) {
+  const alt = { Calibri: "Calibri, Carlito", Arial: "Arial, Arimo, Helvetica", "Times New Roman": "'Times New Roman', Tinos", Cambria: "Cambria, Caladea" }[name] || `'${name}'`;
+  return `${alt}, ${/times|georgia|garamond|cambria|palatino/i.test(name) ? "Georgia, serif" : "'Segoe UI', Arial, sans-serif"}`;
+}
+
+// Inline lists keep a separator glued to the previous item so a wrapped line never starts with "|".
+function inlineList(items, sep) {
+  const s = (sep || " | ").trim();
+  const glue = s === "," ? ", " : `&nbsp;${esc(s)} `;
+  return items.map((t) => `<span class="nw">${esc(t)}</span>`).join(glue);
+}
+
+// One block = one unbreakable piece of the page. Spacing is padding, so block heights add up exactly.
+function resumeBlocks(r, template = "original") {
   const fmt = r.format || {};
   const c = r.contact || {};
   const original = template === "original";
+  const sp = pageSpec(r, template);
   const hcase = original ? fmt.headingCase || "UPPERCASE" : template === "modern" ? "Title Case" : "UPPERCASE";
   const bullet = original && fmt.bulletChar ? fmt.bulletChar.trim().slice(0, 2) : "•";
   const lay = layoutFrom(fmt);
   const contact = [c.location, c.phone, c.email, ...(c.links || [])].filter(Boolean).map(linkify).join(original ? esc(lay.sep.includes("|") ? "  |  " : "  ·  ") : "  ·  ");
-  let h = `<article class="paper tpl-${template}" style="--bullet:'${bullet.replace(/'/g, "")} '">`;
-  h += `<header><h1 class="rs-name">${esc(c.name)}</h1>${c.headline ? `<p class="rs-headline">${esc(c.headline)}</p>` : ""}${contact ? `<p class="rs-contact">${contact}</p>` : ""}</header>`;
+  const blocks = [];
+  const add = (h, keep = false) => blocks.push({ h, keep });
+  add(`<header class="rb rb-header" style="text-align:${sp.headerAlign};font-size:${sp.fs}pt"><h1 class="rs-name" style="font-size:${sp.nameFs}pt">${esc(c.name)}</h1>${c.headline ? `<p class="rs-headline">${esc(c.headline)}</p>` : ""}${contact ? `<p class="rs-contact"${sp.contactFs ? ` style="font-size:${sp.contactFs}pt"` : ""}>${contact}</p>` : ""}</header>`);
   for (const s of r.sections || []) {
-    h += `<section class="rs-section"><h2 class="rs-heading">${esc(applyCase(s.heading, hcase))}</h2>`;
-    if (s.text) h += `<p class="rs-text">${esc(s.text)}</p>`;
-    for (const it of s.items || []) {
-      let left, right;
-      if (original) {
+    const L = s.layout || null;
+    add(`<div class="rb rb-h" style="padding-top:${sp.before}pt;padding-bottom:${sp.after}pt"><h2 class="rs-heading${sp.rule ? "" : " no-rule"}${sp.headBold ? "" : " plain"}">${esc(applyCase(s.heading, hcase))}</h2></div>`, true);
+    if (s.text) for (const para of String(s.text).split(/\n+/)) add(`<p class="rb rs-text">${esc(para)}</p>`);
+    const items = s.items || [];
+    if (L?.mode === "inline" && items.length && items.every((it) => it.title && !it.bullets?.length && !it.organization && !it.dates)) {
+      add(`<p class="rb rs-inline">${inlineList(items.map((it) => it.title), L.sep)}</p>`);
+      continue;
+    }
+    items.forEach((it, idx) => {
+      const gap = idx === 0 ? 0 : L?.itemGapPt != null && original ? L.itemGapPt : sp.gap;
+      let left, right = "", below = "";
+      if (L?.mode === "labelled" && it.title && !it.organization && !it.dates && !it.bullets?.length) {
+        add(`<div class="rb rs-label" style="padding-top:${idx ? 1 : 0}pt"><b>${esc(it.title)}:</b> ${esc(it.details)}</div>`);
+        return;
+      }
+      if (original && L?.order?.length) {
+        const fields = [...L.order, ...["title", "organization", "location"].filter((f) => !L.order.includes(f))];
+        const boldSet = new Set(L.boldFields?.length ? L.boldFields : [L.order[0]]);
+        const sepTxt = L.sep && L.sep.trim() === "|" ? " | " : L.sep || " | ";
+        left = fields.filter((f) => it[f]).map((f) => (boldSet.has(f) ? `<b>${esc(it[f])}</b>` : esc(it[f]))).join(esc(sepTxt));
+        const place = L.datesPlacement || "right";
+        if (it.dates) {
+          if (place === "below") below = esc(it.dates);
+          else if (place === "inline") left += `${esc(sepTxt)}${esc(it.dates)}`;
+          else right = esc(it.dates);
+        }
+      } else if (original) {
         const ord = lay.datesRight ? lay.order.filter((k) => k !== "dates") : lay.order;
         left = ord.map((k) => it[k]).filter(Boolean).map((v, i) => (i === 0 ? `<b>${esc(v)}</b>` : esc(v))).join(esc(lay.sep));
         right = lay.datesRight ? esc(it.dates || "") : "";
@@ -335,17 +414,75 @@ function renderResume(r, template = "original") {
         left = [it.title && `<b>${esc(it.title)}</b>`, it.organization && esc(it.organization)].filter(Boolean).join(template === "modern" ? " — " : ", ");
         right = [it.location, it.dates].filter(Boolean).map(esc).join(" · ");
       }
-      h += `<div class="rs-item">${left || right ? `<div class="rs-line"><span>${left}</span><span class="rs-right">${right}</span></div>` : ""}`;
-      if (it.details) h += `<p class="rs-details">${esc(it.details)}</p>`;
-      if (it.bullets?.length) h += `<ul class="rs-bullets">${it.bullets.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>`;
-      h += `</div>`;
-    }
-    h += `</section>`;
+      const hasMore = !!(below || it.details || it.bullets?.length);
+      if (left || right) add(`<div class="rb rs-line" style="padding-top:${gap}pt"><span>${left}</span><span class="rs-right">${right}</span></div>`, hasMore);
+      if (below) add(`<div class="rb rs-dateline">${below}</div>`, !!(it.details || it.bullets?.length));
+      if (it.details) add(`<p class="rb rs-details">${esc(it.details)}</p>`, !!it.bullets?.length);
+      (it.bullets || []).forEach((b, bi) => add(`<ul class="rb rs-bullets"><li style="padding-top:${bi ? 1 : 2}pt">${esc(b)}</li></ul>`));
+    });
   }
-  return h + `</article>`;
+  const css = `--bullet:'${bullet.replace(/'/g, "")} ';--fs:${sp.fs}pt;--lh:${sp.lh};--ff:${sp.ff.replace(/"/g, "'")}`;
+  return { blocks, css, sp };
 }
 
-function printHTML(html) {
+// Borderless: one continuous sheet. Used for print too.
+function renderResume(r, template = "original") {
+  if (!r) return "";
+  const { blocks, css } = resumeBlocks(r, template);
+  return `<article class="paper tpl-${template}" style="${css}">${blocks.map((b) => b.h).join("")}</article>`;
+}
+
+// Page view: measure every block at the real page width, then deal them onto Letter/A4 sheets.
+function paintResume(el, r, template = "original", view = "page") {
+  if (!r) { el.innerHTML = ""; return; }
+  if (view !== "page") { el.innerHTML = renderResume(r, template); return; }
+  const { blocks, css, sp } = resumeBlocks(r, template);
+  const PX = 96 / 72;
+  const W = sp.wPt * PX, H = sp.hPt * PX;
+  const [mt, mr, mb, ml] = sp.margin.map((v) => v * PX);
+  const contentW = W - ml - mr, contentH = H - mt - mb;
+  const probe = document.createElement("div");
+  probe.className = `rs-measure tpl-${template}`;
+  probe.style.cssText = `${css};width:${contentW}px`;
+  probe.innerHTML = blocks.map((b) => b.h).join("");
+  el.innerHTML = "";
+  el.appendChild(probe);
+  const hs = [...probe.children].map((n) => n.getBoundingClientRect().height);
+  probe.remove();
+  const pages = [[]];
+  let used = 0;
+  blocks.forEach((b, i) => {
+    const h = hs[i] || 0;
+    const cur = pages.at(-1);
+    if (used + h > contentH + 0.5 && cur.length) {
+      // Don't strand a heading or an entry's title line at the bottom of a page.
+      let k = cur.length;
+      while (k > 0 && blocks[cur[k - 1]].keep) k--;
+      if (k === 0) k = cur.length;
+      const moved = cur.splice(k);
+      pages.push(moved);
+      used = moved.reduce((n, j) => n + hs[j], 0);
+    }
+    pages.at(-1).push(i);
+    used += h;
+  });
+  const lastFill = Math.min(1, used / contentH);
+  const avail = el.clientWidth || W;
+  const zoom = Math.min(1, avail / W);
+  const sheets = pages.map((idx, n) => `<div class="sheet" style="width:${W}px;height:${H}px;padding:${mt}px ${mr}px ${mb}px ${ml}px"><div class="paper-inner tpl-${template}" style="${css}">${idx.map((i) => blocks[i].h).join("")}</div><span class="sheet-no">Page ${n + 1} of ${pages.length}</span></div>`).join("");
+  const orig = template === "original" ? r.format?.page : null;
+  const note = pages.length > 1 && lastFill < 0.2
+    ? `Page ${pages.length} is only ${Math.round(lastFill * 100)}% full, so trimming a few lines would bring this to ${pages.length - 1} page${pages.length > 2 ? "s" : ""}.`
+    : pages.length === 1 && lastFill > 0.97 ? "This page is completely full; any addition will spill onto a second page." : "";
+  const inch = (pt) => `${Math.round((pt / 72) * 100) / 100}″`;
+  el.innerHTML = `<div class="page-info small muted"><b>${pages.length} page${pages.length > 1 ? "s" : ""}</b> · ${esc(sp.size)} · margins ${sp.margin.every((v) => v === sp.margin[0]) ? inch(sp.margin[0]) : sp.margin.map(inch).join(" / ")} · ${esc(orig?.font || (sp.ff.split(",")[0].replace(/['"]/g, "")))} ${sp.fs}pt${note ? `<br>${esc(note)}` : ""}</div>
+    <div class="sheets" style="zoom:${zoom}">${sheets}</div>`;
+}
+
+function printHTML(html, pageCss = "") {
+  let st = $("#pagePrintStyle");
+  if (!st) { st = document.createElement("style"); st.id = "pagePrintStyle"; document.head.appendChild(st); }
+  st.textContent = pageCss ? `@media print { @page { ${pageCss} } }` : "";
   $("#printArea").innerHTML = html;
   setTimeout(() => window.print(), 50);
 }
@@ -361,8 +498,10 @@ async function exportDocx(payload, name) {
 
 // Shared export bar for a structured resume.
 function resumeExportBar(id) {
+  const view = S.ui.resumeView || "page";
   return `<div class="row" data-export="${id}">
     <div class="seg" role="radiogroup" aria-label="Template">${["original", "classic", "modern", "compact"].map((t, i) => `<label><input type="radio" name="tpl-${id}" value="${t}" ${i === 0 ? "checked" : ""}>${t === "original" ? "Original format" : t[0].toUpperCase() + t.slice(1)}</label>`).join("")}</div>
+    <div class="seg" role="radiogroup" aria-label="Preview style">${[["page", "Page view"], ["flow", "Borderless"]].map(([v, l]) => `<label><input type="radio" name="view-${id}" value="${v}" ${view === v ? "checked" : ""}>${l}</label>`).join("")}</div>
     <span class="grow"></span>
     <button class="btn small" data-act="print">Print / PDF</button>
     <button class="btn small" data-act="docx">DOCX</button>
@@ -374,15 +513,26 @@ function bindResumeExport(root, id, getResume) {
   const bar = $(`[data-export="${id}"]`, root);
   const prev = $(`[data-preview="${id}"]`, root);
   if (!bar) return;
-  const tpl = () => $("input[type=radio]:checked", bar)?.value || "original";
-  const draw = () => { prev.innerHTML = renderResume(getResume(), tpl()); };
+  const tpl = () => $(`input[name="tpl-${id}"]:checked`, bar)?.value || "original";
+  const view = () => $(`input[name="view-${id}"]:checked`, bar)?.value || "page";
+  const draw = () => { S.ui.resumeView = view(); paintResume(prev, getResume(), tpl(), view()); };
   bar.addEventListener("change", draw);
+  let lastW = 0;
+  const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
+    if (!prev.isConnected) return ro.disconnect();
+    const w = Math.round(prev.clientWidth);
+    if (w && Math.abs(w - lastW) > 4) { lastW = w; draw(); }
+  }) : null;
+  ro?.observe(prev);
   bar.addEventListener("click", (e) => {
     const act = e.target.closest("[data-act]")?.dataset.act;
     if (!act) return;
     const r = getResume();
     const base = fileSafe(`${r.contact?.name || "Resume"}-${activeFocus().roles?.[0] || "Resume"}`);
-    if (act === "print") printHTML(renderResume(r, tpl()));
+    if (act === "print") {
+      const sp = pageSpec(r, tpl());
+      printHTML(renderResume(r, tpl()), `size: ${sp.size === "A4" ? "A4" : "letter"}; margin: ${sp.margin.map((v) => `${v}pt`).join(" ")};`);
+    }
     if (act === "docx") exportDocx({ kind: "resume", resume: r, template: tpl() }, `${base}.docx`);
     if (act === "txt") download(`${base}.txt`, toText(r));
     if (act === "copy") copyText(toText(r));
@@ -401,7 +551,7 @@ function jobPickerHTML(prefix, { compact = false } = {}) {
   const j = S.ui.job;
   return `<div class="job-picker" data-jp="${prefix}">
     ${S.savedJobs.items.length || S.tracker.items.some((t) => t.description) ? `<div class="field"><select data-jsel aria-label="Pick a saved job">${jobOptions()}</select></div>` : ""}
-    <div class="grid cols-2"><div class="field"><label>Job title</label><input type="text" data-jf="title" value="${esc(j.title)}" placeholder="Motion Designer"></div>
+    <div class="grid cols-2"><div class="field"><label>Job title</label><input type="text" data-jf="title" value="${esc(j.title)}" placeholder="${esc(fh("jobTitle"))}"></div>
     <div class="field"><label>Company</label><input type="text" data-jf="company" value="${esc(j.company)}" placeholder="Studio or company"></div></div>
     <div class="field"><label>Job description <span class="hint">paste the whole posting</span></label><textarea data-jf="description" class="${compact ? "" : "tall"}" placeholder="Paste the job posting here…">${esc(j.description)}</textarea></div>
   </div>`;
@@ -420,7 +570,7 @@ function bindJobPicker(root, onChange = () => {}) {
   }
 }
 function setWorkingJob(j) {
-  S.ui.job = { id: j.id, title: j.title || "", company: j.company || "", location: j.location || "", type: j.type || "", salary: j.salary || "", url: j.applyUrl || j.url || "", description: j.description || "" };
+  S.ui.job = { id: j.id, title: j.title || "", company: j.company || "", location: j.location || "", type: j.type || "", salary: payLine(j), url: j.applyUrl || j.url || "", description: j.description || "" };
   saveJob();
 }
 
@@ -506,6 +656,8 @@ function saveDocument(type, title, data, jobRef = S.ui.job) {
 
 // ================= Router / navigation =================
 const ICONS = {
+  interests: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+  library: '<path d="M4 7l8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>',
   dashboard: '<path d="M4 13h6V4H4zm10 7h6V11h-6zM4 20h6v-4H4zm10-11h6V4h-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
   profile: '<circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   resumes: '<path d="M7 3h7l5 5v13H7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 3v5h5M10 13h6M10 17h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
@@ -521,10 +673,10 @@ const ICONS = {
 };
 const VIEWS = {};
 const NAV = [
-  ["Overview", ["dashboard", "profile", "resumes"]],
+  ["Overview", ["dashboard", "profile", "interests", "resumes"]],
   ["Apply", ["evaluate", "ats", "jobs", "companies"]],
   ["Reach out", ["networking", "cover", "interview"]],
-  ["Manage", ["tracker", "settings"]],
+  ["Manage", ["tracker", "library", "settings"]],
 ];
 function view(id, title, render) {
   VIEWS[id] = { id, title, render };
@@ -537,75 +689,12 @@ function renderNav() {
   $("#sidebar").innerHTML = NAV.map(([g, ids]) => `<div class="nav-group">${g}</div>${ids.map((id) => `<a href="#/${id}" ${id === cur ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>${VIEWS[id].title}${id === "tracker" && due ? `<span class="badge warn">${due}</span>` : ""}${id === "networking" && leadsDue ? `<span class="badge warn">${leadsDue}</span>` : ""}<span class="badge accent" data-busy="${id}" hidden>…</span></a>`).join("")}`).join("");
   $("#sidebar").insertAdjacentHTML("beforeend", `<div class="version">v${esc(S.status.version || "")} · ${esc(S.status.build || "")}</div>`);
   updateNavBusy();
-  drawFocusMenu();
+  const fp = $("#focusPill");
+  fp.innerHTML = (S.profile.focuses || []).map((f) => `<option value="${esc(f.id)}" ${f.id === activeFocus().id ? "selected" : ""}>${esc(f.label)}</option>`).join("") + `<option value="__suggest">＋ Add a focus from my resume…</option>`;
+  fp.closest("label").title = "Your active career focus. It sets your job-search roles, ATS keywords, AI writing context and the example text across the app. Switch it any time.";
 }
 
-// ----- Job focus menu (top bar): switch fields, or add a related one -----
-const RELATED_FIELDS = [
-  { label: "Video editing & post-production", roles: ["Video Editor", "Post-Production Editor", "Colorist", "Motion Editor"], keywords: ["Premiere Pro", "DaVinci Resolve", "After Effects", "Final Cut Pro", "color grading"] },
-  { label: "3D & CGI", roles: ["3D Artist", "3D Generalist", "CG Artist", "Lighting Artist"], keywords: ["Cinema 4D", "Blender", "Octane", "Redshift", "Houdini", "Maya"] },
-  { label: "Graphic & brand design", roles: ["Graphic Designer", "Brand Designer", "Visual Designer", "Marketing Designer"], keywords: ["Illustrator", "Photoshop", "InDesign", "Figma", "brand identity", "typography"] },
-  { label: "UI / product design", roles: ["Product Designer", "UI Designer", "UX Designer", "Interaction Designer", "Motion Designer (product)"], keywords: ["Figma", "Rive", "Lottie", "Protopie", "prototyping", "design systems"] },
-  { label: "Illustration & character animation", roles: ["2D Animator", "Character Animator", "Illustrator", "Storyboard Artist"], keywords: ["Toon Boom", "Procreate", "Photoshop", "storyboarding", "character animation", "rigging"] },
-  { label: "VFX & compositing", roles: ["VFX Artist", "Compositor", "Roto Artist", "Technical Artist"], keywords: ["Nuke", "Houdini", "After Effects", "compositing", "rotoscoping"] },
-  { label: "Game art & technical art", roles: ["Game Artist", "Technical Artist", "Environment Artist", "Animator (games)"], keywords: ["Unreal Engine", "Unity", "Blender", "Substance", "Maya"] },
-  { label: "Social media & content", roles: ["Social Media Manager", "Content Creator", "Social Media Marketing Specialist", "Community Manager"], keywords: ["social media marketing", "content strategy", "Canva", "CapCut", "Hootsuite", "short-form video"] },
-  { label: "Digital & content marketing", roles: ["Digital Marketing Specialist", "Content Marketing Manager", "Marketing Coordinator", "Brand Marketing"], keywords: ["content marketing", "SEO", "email marketing", "Google Analytics", "campaigns"] },
-  { label: "Art & creative direction", roles: ["Art Director", "Creative Director", "Design Lead", "Associate Creative Director"], keywords: ["art direction", "creative direction", "brand strategy", "pitching", "team leadership"] },
-];
-
-function drawFocusMenu() {
-  const act = activeFocus();
-  const label = $("#focusLabel");
-  if (label) label.textContent = act.label || "Job focus";
-  const menu = $("#focusMenu");
-  if (!menu) return;
-  menu.innerHTML = `<div class="menu-head">Job focus <span>drives your job search and fit scores</span></div>
-    ${(S.profile.focuses || []).map((f) => `<button type="button" role="menuitemradio" aria-checked="${f.id === act.id}" class="menu-item ${f.id === act.id ? "on" : ""}" data-focus="${esc(f.id)}"><span class="tick" aria-hidden="true"></span>${esc(f.label)}</button>`).join("")}
-    <div class="menu-sep"></div>
-    <button type="button" role="menuitem" class="menu-item" data-focus-add><span class="plus" aria-hidden="true">+</span>Add a related field…</button>
-    <button type="button" role="menuitem" class="menu-item" data-focus-edit><span class="plus" aria-hidden="true">✎</span>Edit job focuses</button>`;
-}
-function setFocusMenu(open) {
-  const m = $("#focusMenu"), b = $("#focusBtn");
-  if (!m || !b) return;
-  m.hidden = !open;
-  b.setAttribute("aria-expanded", String(open));
-}
-function switchFocus(id) {
-  S.profile.activeFocusId = id;
-  save("profile");
-  S.ui.searchForm = null;
-  toast(`Focus: ${activeFocus().label}`);
-  rerender();
-}
-function addRelatedFieldDialog() {
-  const have = new Set((S.profile.focuses || []).map((f) => f.label.toLowerCase()));
-  const options = RELATED_FIELDS.filter((r) => !have.has(r.label.toLowerCase()));
-  dialog(`<div class="dlg-body"><h2>Add a related field</h2>
-    <p class="small muted">A job focus is a set of roles and keywords. Switching focus changes what Jobs searches for and how fit scores are calculated. Pick a field close to yours and it's ready to use; you can fine-tune its roles and keywords in Profile.</p>
-    ${options.length ? `<div class="field-list">${options.map((r, i) => `<button type="button" class="field-opt" data-rel="${i}"><b>${esc(r.label)}</b><span class="small muted">${esc(r.roles.slice(0, 3).join(" · "))}</span></button>`).join("")}</div>` : `<p class="muted">You've added all the suggestions. Create your own in Profile.</p>`}
-    </div><div class="dlg-foot"><button type="button" class="btn ghost" data-own>Create my own in Profile</button><span class="grow"></span><button type="button" class="btn" data-close>Cancel</button></div>`, {
-    onOpen: (dlg) => {
-      dlg.addEventListener("click", (e) => {
-        const o = e.target.closest("[data-rel]");
-        if (o) {
-          const r = options[Number(o.dataset.rel)];
-          const f = { id: uid(), label: r.label, roles: [...r.roles], keywords: [...r.keywords], avoidKeywords: [], industries: [], seniority: "" };
-          S.profile.focuses.push(f);
-          S.profile.activeFocusId = f.id;
-          save("profile");
-          S.ui.searchForm = null;
-          dlg.close();
-          toast(`Added and switched to ${r.label}`);
-          rerender();
-        }
-        if (e.target.closest("[data-own]")) { dlg.close(); go("profile"); }
-      });
-    },
-  });
-}
-const BUSY_MAP = { evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], networking: ["referral", "outreach", "leadplan", "netplan", "rankconn", "referrers", "refmsgs"], cover: ["cover", "humanize"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
+const BUSY_MAP = { interests: ["angles", "voice"], evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], networking: ["referral", "outreach", "leadplan", "netplan", "rankconn", "referrers", "refmsgs"], cover: ["cover", "humanize", "brief", "revise"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
 function updateNavBusy() {
   for (const el of $$("[data-busy]")) el.hidden = !(BUSY_MAP[el.dataset.busy] || []).some((k) => S.pending[k]);
 }
@@ -657,11 +746,13 @@ view("dashboard", "Dashboard", (main) => {
   const counts = Object.fromEntries(STATUSES.map((s) => [s, items.filter((t) => t.status === s).length]));
   const last = S.ui.lastSearch;
   const savedIds = new Set(S.savedJobs.items.map((j) => j.id));
-  const matches = (last?.jobs || []).filter((j) => !savedIds.has(j.id) && j.fit?.score >= 40).slice(0, 6);
+  if (last && !S.results.jobs) S.results.jobs = { ...last, status: {}, dropped: {}, restored: true };
+  freshenOnce(S.results.jobs, "lastSearch", "jobs"); // drop matches that closed since the search
+  const matches = (S.results.jobs?.jobs || last?.jobs || []).filter((j) => !savedIds.has(j.id) && j.fit?.score >= 40 && !isGone(j)).slice(0, 6);
   const r = activeResume();
 
   const actions = [];
-  if (!S.status.aiReady) actions.push(["Add an AI key (Claude or DeepSeek) to turn on evaluation, tailoring and writing help.", "#/settings", "Settings"]);
+  if (!S.status.aiReady) actions.push(["Add an AI key (Claude, DeepSeek, ChatGPT, Gemini…) to turn on evaluation, tailoring and writing help.", "#/settings", "Settings"]);
   if (!p.name || !p.whoIAm) actions.push(["Tell Career Copilot who you are. It's what makes the writing sound like you.", "#/profile", "Profile"]);
   if (!r) actions.push(["Add your resume (PDF, DOCX or paste).", "#/resumes", "Resumes"]);
   else if (!r.structured && S.status.aiReady) actions.push([`Structure "${r.name}" so tailoring can keep its format.`, "#/resumes", "Resumes"]);
@@ -674,7 +765,7 @@ view("dashboard", "Dashboard", (main) => {
   for (const t of interviewing.slice(0, 2)) actions.push([`Prep for your ${t.company} interview.`, "#/interview", "Interview prep"]);
 
   main.innerHTML = `${pageHead(p.name ? `Hi ${p.name.split(" ")[0]}` : "Welcome", `Focus: <b>${esc(f.label)}</b> · ${esc((f.roles || []).slice(0, 3).join(", "))}`)}
-  ${!S.status.aiReady ? `<div class="notice info" style="margin-bottom:14px"><div class="grow"><b>Running without AI.</b> ATS checks, job search, saving jobs and the tracker all work now. Add a Claude or DeepSeek key, or connect an AI running on this computer, in Settings for evaluation, tailoring, cover letters and outreach.</div><a class="btn small primary" href="#/settings">Add key</a></div>` : ""}
+  ${!S.status.aiReady ? `<div class="notice info" style="margin-bottom:14px"><div class="grow"><b>Running without AI.</b> ATS checks, job search, saving jobs and the tracker all work now. Add an AI key (Claude, DeepSeek, ChatGPT, Gemini…) in Settings for evaluation, tailoring, cover letters and outreach.</div><a class="btn small primary" href="#/settings">Add key</a></div>` : ""}
   <div class="grid cols-4">
     <div class="card"><div class="stat">${items.filter((t) => ["applied", "interviewing"].includes(t.status)).length}</div><div class="stat-label">Active applications</div></div>
     <div class="card"><div class="stat" style="color:${due.length ? "var(--bad)" : "inherit"}">${due.length}</div><div class="stat-label">Follow-ups due</div></div>
@@ -690,7 +781,7 @@ view("dashboard", "Dashboard", (main) => {
     </div>
   </div>
   <div class="card" style="margin-top:14px"><div class="card-head"><h2>New matches</h2><span class="muted small">${last ? `from your search ${ago(last.at)}` : ""}</span><span class="spacer"></span><a class="btn small" href="#/jobs">Search jobs</a></div>
-    ${matches.length ? `<ul class="list">${matches.map((j) => `<li class="row">${scoreRing(j.fit.score, true)}<div class="grow"><a href="${esc(j.applyUrl || j.url)}" target="_blank" rel="noopener"><b>${esc(j.title)}</b></a> · ${esc(j.company)}<div class="small muted">${esc(j.type)} · ${j.remote ? "Remote" : esc(j.location)} · ${esc(j.source)} · ${ago(j.postedAt)}</div></div></li>`).join("")}</ul>` : `<p class="muted">No matches yet. Run a search in Jobs.</p>`}
+    ${matches.length ? `<ul class="list">${matches.map((j) => `<li class="row">${scoreRing(j.fit.score, true)}<div class="grow"><a href="${esc(j.applyUrl || j.url)}" target="_blank" rel="noopener"><b>${esc(j.title)}</b></a> · ${esc(j.company)}<div class="small muted">${esc(j.type)} · ${j.remote ? "Remote" : esc(j.location)}${payLine(j) ? ` · ${esc(payLine(j))}` : ""} · ${esc(j.source)} · ${ago(j.postedAt)}${(S.ui.verify[j.url] || j.verified)?.status === "open" ? " · confirmed open" : ""}</div></div></li>`).join("")}</ul>${S.results.jobs?.freshened === "checking" ? '<p class="small muted" style="margin:10px 0 0">Re-checking that these are still open…</p>' : ""}` : `<p class="muted">No matches yet. Run a search in Jobs.</p>`}
   </div>
   <div class="card" style="margin-top:14px"><div class="card-head"><h2>Pipeline</h2></div>
     <div class="row">${STATUSES.map((s) => `<div style="min-width:110px"><div class="stat">${counts[s]}</div><div class="stat-label">${STATUS_LABEL[s]}</div></div>`).join("")}</div>
@@ -700,7 +791,7 @@ view("dashboard", "Dashboard", (main) => {
 // ================= Profile =================
 const PROFILE_FIELDS = [
   ["whoIAm", "Who I am", "In your own words. Background, what drives you, what makes you you."],
-  ["whatIDo", "What I do", "Your craft. E.g. 2D/3D motion for brands and products, UI animation in Rive, editing."],
+  ["whatIDo", "What I do", "@craft"],
   ["proudestWork", "Work I'm proudest of", "2-3 projects with what you did and what happened."],
   ["values", "What matters to me in a job", "Team, craft, stability, mission, pay, growth…"],
   ["workStyle", "How I like to work", "Async/sync, solo vs. team, feedback style, pace."],
@@ -718,18 +809,19 @@ view("profile", "Profile", (main) => {
     <div class="stack">
       <div class="card"><h2>Basics</h2>
         <div class="field"><label>Name</label><input type="text" data-pk="name" value="${esc(p.name)}"></div>
-        <div class="field"><label>Headline</label><input type="text" data-pk="headline" value="${esc(p.headline)}" placeholder="Motion Designer · 2D/3D · Rive & Lottie"></div>
+        <div class="field"><label>Headline</label><input type="text" data-pk="headline" value="${esc(p.headline)}" placeholder="${esc(fh("headline"))}"></div>
         <div class="field"><label>Location</label><input type="text" data-pk="location" value="${esc(p.location)}"></div>
         <div class="field"><label>Links <span class="hint">portfolio, reel, LinkedIn — one per line</span></label><textarea data-pk="links" data-kind="lines" style="min-height:80px">${esc((p.links || []).join("\n"))}</textarea></div>
       </div>
       <div class="card"><h2>Preferences</h2>
-        <label>Workplace</label><div style="margin-bottom:10px">${["Remote", "Hybrid", "On-site"].map((w) => `<label class="check"><input type="checkbox" data-pref="workplace" value="${w}" ${(p.preferences.workplace || []).includes(w) ? "checked" : ""}>${w}</label>`).join("")}</div>
-        <label>Employment types</label><div style="margin-bottom:10px">${["Full-time", "Part-time", "Contract", "Contract-to-hire", "Freelance", "Internship"].map((w) => `<label class="check"><input type="checkbox" data-pref="types" value="${w}" ${(p.preferences.types || []).includes(w) ? "checked" : ""}>${w}</label>`).join("")}</div>
+        <label>Workplace</label><div class="checks" style="margin-bottom:14px">${["Remote", "Hybrid", "On-site"].map((w) => `<label class="check"><input type="checkbox" data-pref="workplace" value="${w}" ${(p.preferences.workplace || []).includes(w) ? "checked" : ""}>${w}</label>`).join("")}</div>
+        <label>Employment types</label><div class="checks" style="margin-bottom:14px">${["Full-time", "Part-time", "Contract", "Contract-to-hire", "Freelance", "Internship"].map((w) => `<label class="check"><input type="checkbox" data-pref="types" value="${w}" ${(p.preferences.types || []).includes(w) ? "checked" : ""}>${w}</label>`).join("")}</div>
         <div class="grid cols-2"><div class="field"><label>Minimum pay</label><input type="text" data-prefk="minPay" value="${esc(p.preferences.minPay)}" placeholder="$85k or $60/hr"></div>
         <div class="field"><label>Locations</label><input type="text" data-prefk="locations" value="${esc(p.preferences.locations)}" placeholder="NYC, US remote"></div></div>
       </div>
-      <div class="card"><div class="card-head"><h2>Job focuses</h2><span class="spacer"></span><button class="btn small" id="addFocus">+ New focus</button></div>
-        <p class="small muted">Each focus has its own target roles and keywords. Switch the active one from the top bar.</p>
+      <div class="card"><div class="card-head"><h2>Job focuses</h2><span class="spacer"></span><button class="btn small" id="suggestFocus"><span class="ai-dot"></span>Suggest from resume</button><button class="btn small" id="addFocus">+ New focus</button></div>
+        <p class="small muted">A focus is a career direction (e.g. Motion graphics, Social media marketing). Each has its own target roles and keywords, and switching it from the top bar changes job search, ATS keywords, AI writing and the example text across the app.</p>
+        <div id="focusSuggest" hidden></div>
         <div class="field"><label>Editing</label><select id="focusSel">${p.focuses.map((x) => `<option value="${esc(x.id)}" ${x.id === f.id ? "selected" : ""}>${esc(x.label)}${x.id === p.activeFocusId ? " (active)" : ""}</option>`).join("")}</select></div>
         <div id="focusForm"></div>
       </div>
@@ -737,11 +829,11 @@ view("profile", "Profile", (main) => {
     <div class="stack">
       <div class="card"><div class="card-head"><h2>About you</h2><span class="spacer"></span><button class="btn small" id="helpWrite"><span class="ai-dot"></span>Help me write this</button></div>
         <div id="aboutHelper" hidden class="stack" style="margin-bottom:14px">
-          <div class="field"><label>Rough answers <span class="hint">bullet points, half sentences, anything</span></label><textarea id="aboutAnswers" placeholder="- started in graphic design, moved to motion in 2019&#10;- love UI animation, did the Rive onboarding for X&#10;- want a small in-house team, remote">${esc(S.ui.aboutAnswers || "")}</textarea></div>
+          <div class="field"><label>Rough answers <span class="hint">bullet points, half sentences, anything</span></label><textarea id="aboutAnswers" placeholder="${esc(fh("aboutExample")).replace(/\n/g, "&#10;")}">${esc(S.ui.aboutAnswers || "")}</textarea></div>
           <div class="row"><button class="btn primary" id="aboutRun"><span class="ai-dot"></span>Draft it</button></div>
           ${slotHTML("about")}
         </div>
-        ${PROFILE_FIELDS.map(([k, label, hint]) => `<div class="field"><label for="pf-${k}">${label} <span class="hint">${hint}</span></label><textarea id="pf-${k}" data-pk="${k}">${esc(p[k])}</textarea></div>`).join("")}
+        ${PROFILE_FIELDS.map(([k, label, hint]) => `<div class="field"><label for="pf-${k}">${label} <span class="hint">${hint === "@craft" ? esc(fh("craft")) : hint}</span></label><textarea id="pf-${k}" data-pk="${k}">${esc(p[k])}</textarea></div>`).join("")}
       </div>
       <div class="card"><h2>Voice samples</h2><p class="small muted">Paste 2-4 things you've written yourself: emails, posts, a past cover letter you liked. Claude matches this voice.</p>
         <textarea data-pk="voiceSamples" class="tall">${esc(p.voiceSamples)}</textarea>
@@ -790,6 +882,30 @@ view("profile", "Profile", (main) => {
   };
   drawFocus();
   $("#focusSel").addEventListener("change", (e) => { editing = e.target.value; drawFocus(); });
+  const syncFocusUI = (activate) => { $("#focusSel").innerHTML = p.focuses.map((x) => `<option value="${esc(x.id)}" ${x.id === editing ? "selected" : ""}>${esc(x.label)}${x.id === p.activeFocusId ? " (active)" : ""}</option>`).join(""); drawFocus(); renderNav(); };
+  const addFocusObj = (fo, activate) => {
+    const clean = { id: fo.id || uid(), label: fo.label, roles: fo.roles || [], keywords: fo.keywords || [], avoidKeywords: fo.avoidKeywords || [], industries: fo.industries || [], seniority: fo.seniority || "", hints: fo.hints };
+    p.focuses.push(clean); editing = clean.id; if (activate) p.activeFocusId = clean.id;
+    save("profile"); syncFocusUI(); return clean;
+  };
+  const drawSuggest = (r) => {
+    S.ui.lastSuggest = r;
+    const box = $("#focusSuggest"); box.hidden = false;
+    const has = (label) => p.focuses.some((x) => x.label.toLowerCase() === label.toLowerCase());
+    box.innerHTML = `<div class="notice info" style="margin-bottom:10px"><div class="grow"><b>Based on your resume</b> <span class="badge ${r.via === "ai" ? "accent" : ""}">${r.via === "ai" ? "AI analysis" : "keyword match"}</span>${r.aiError ? `<div class="small" style="color:var(--warn)">AI unavailable: ${esc(r.aiError)}</div>` : ""}${r.via !== "ai" ? `<div class="small muted">Add an AI key in Settings for a deeper read, including adjacent fields.</div>` : ""}</div><button class="btn small ghost" id="closeSuggest">Close</button></div>
+      ${r.focuses.map((x, i) => `<div class="change" style="margin-bottom:8px"><div class="row" style="flex-wrap:nowrap"><div class="grow"><b>${esc(x.label)}</b> <span class="badge ${x.strength === "strong" ? "good" : x.strength === "solid" ? "info" : ""}">${esc(x.strength || "")}</span><div class="small muted">${esc(x.why || "")}</div><div class="chips" style="margin-top:6px">${(x.roles || []).slice(0, 4).map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div></div>
+        ${has(x.label) ? `<span class="badge good">Added</span>` : `<div class="row" style="flex-wrap:nowrap"><button class="btn small" data-addf="${i}">Add</button><button class="btn small primary" data-addf="${i}" data-act="1">Add &amp; use</button></div>`}</div></div>`).join("") || `<div class="muted small">No clear matches found in your resume. Pick a preset below.</div>`}
+      <div class="small muted" style="margin:12px 0 6px">Or start from a preset:</div><div class="chips" id="presetChips">${(r.presets || []).map((x) => `<button class="chip" type="button" data-preset="${esc(x.id)}" style="cursor:pointer" ${has(x.label) ? "disabled" : ""}>${esc(x.label)}</button>`).join("")}</div>`;
+    $("#closeSuggest").onclick = () => { box.hidden = true; S.ui.lastSuggest = null; };
+    $$("[data-addf]", box).forEach((b) => (b.onclick = () => { const fo = r.focuses[+b.dataset.addf]; addFocusObj(fo, !!b.dataset.act); toast(b.dataset.act ? `Now focused on ${fo.label}` : `Added ${fo.label}`); if (b.dataset.act) rerender(); else drawSuggest(r); }));
+    $$("[data-preset]", box).forEach((b) => (b.onclick = async () => { const all = (await api("GET", "/api/focuses/presets")).presets; const fo = all.find((x) => x.id.startsWith(b.dataset.preset + "-")); if (!fo) return; addFocusObj(fo, false); toast(`Added ${fo.label}`); drawSuggest(r); }));
+  };
+  $("#suggestFocus").addEventListener("click", async () => {
+    const box = $("#focusSuggest"); box.hidden = false; box.innerHTML = `<div class="loading"><div class="spinner"></div><div class="grow">Reading your resume…</div></div>`;
+    try { drawSuggest(await api("POST", "/api/focuses/suggest", {})); } catch (e) { box.innerHTML = errorHTML(e); }
+  });
+  if (S.ui.lastSuggest) drawSuggest(S.ui.lastSuggest);
+  if (S.ui.openSuggest) { S.ui.openSuggest = false; $("#suggestFocus").click(); $("#suggestFocus").scrollIntoView({ block: "center" }); }
   $("#addFocus").addEventListener("click", () => {
     const n = { id: uid(), label: "New focus", roles: [], keywords: [], avoidKeywords: [], industries: [], seniority: "" };
     p.focuses.push(n);
@@ -839,7 +955,7 @@ async function addResumeFromFile(file) {
   try {
     const data = await readFileAsBase64(file);
     const r = await api("POST", "/api/parse", { name: file.name, mime: file.type, data });
-    const item = { id: uid(), name: file.name.replace(/\.[^.]+$/, ""), createdAt: new Date().toISOString(), text: r.text, meta: r.meta, structured: null, source: "upload" };
+    const item = { id: uid(), name: file.name.replace(/\.[^.]+$/, ""), createdAt: new Date().toISOString(), text: r.text, layout: r.layout || null, meta: r.meta, structured: null, source: "upload" };
     S.resumes.items.unshift(item);
     if (!S.resumes.activeId) S.resumes.activeId = item.id;
     S.ui.resumeSel = item.id;
@@ -853,7 +969,7 @@ async function addResumeFromFile(file) {
 }
 
 function structureResume(item) {
-  return runAI("structure", "structureResume", { text: item.text }, {
+  return runAI("structure", "structureResume", { text: item.text, layout: item.layout || null }, {
     label: `Reading the structure of “${item.name}”…`, expect: 40,
     onDone: (r) => {
       item.structured = r.data;
@@ -862,6 +978,161 @@ function structureResume(item) {
     },
   });
 }
+
+// ================= Interests & voice =================
+const POST_SOURCES = ["LinkedIn", "X / Twitter", "Reddit", "Instagram", "Discord / Slack", "Email", "Blog / newsletter", "Text / DM", "Journal", "Other"];
+const COVER_DEFAULTS = () => ({ tone: "warm and direct", length: "standard (250-350 words)", format: "letter", hook: "", recipient: "", notes: "" });
+const wordCount = (s) => String(s || "").trim().split(/\s+/).filter(Boolean).length;
+const VOICE_LISTS = [["rules", "Rules for writing as me"], ["signaturePhrases", "Words and phrases I really use"], ["avoid", "Things I never say"], ["values", "What I value"], ["topics", "Topics I come back to"]];
+
+view("interests", "Interests & Voice", (main) => {
+  const p = S.profile;
+  p.interests ||= [];
+  p.posts ||= [];
+  const idraft = S.ui.intDraft ||= { title: "", notes: "", tags: "" };
+  const pdraft = S.ui.postDraft ||= { source: "LinkedIn", text: "", multi: false };
+  const sel = S.ui.intSel ||= null; // null = all
+  const picked = (i) => sel == null || sel.includes(i.id);
+  const totalWords = p.posts.reduce((n, x) => n + wordCount(x.text), 0);
+  const g = p.voiceGuide;
+  main.innerHTML = `${pageHead("Interests & voice", "For applications that don't fit the usual mold. Put in what you care about and how you actually write; Claude turns the first into material for a specific job and uses the second so nothing sounds generic. Saved automatically.")}
+  <div class="split"><div class="stack">
+    <div class="card"><h2>Things I'm into</h2>
+      <p class="small muted">Hobbies, obsessions, side projects, odd skills, opinions, things you make for fun. They don't need to look like work. Claude only uses the ones that honestly connect to a job.</p>
+      <div class="field"><label>What <span class="hint">a short name</span></label><input type="text" id="intTitle" value="${esc(idraft.title)}" placeholder="e.g. Making tiny arcade games, 90s anime title sequences, restoring synths"></div>
+      <div class="field"><label>Details <span class="hint">what you do, how deep you go, anything you've made or learned</span></label><textarea id="intNotes" style="min-height:70px">${esc(idraft.notes)}</textarea></div>
+      <div class="field"><label>Tags <span class="hint">optional, comma separated</span></label><input type="text" id="intTags" value="${esc(idraft.tags)}" placeholder="games, music, hands-on"></div>
+      <div class="row"><button class="btn primary" id="intAdd">Add</button></div>
+      <div id="intList" style="margin-top:14px">${p.interests.length ? p.interests.map((i) => `<div class="card" style="margin-top:10px;background:var(--surface-2)" data-int="${esc(i.id)}">
+        <div class="row" style="flex-wrap:nowrap"><input type="text" data-ik="title" value="${esc(i.title)}" aria-label="Interest" style="font-weight:700" class="grow"><button class="btn small ghost danger" data-int-del="${esc(i.id)}">Delete</button></div>
+        <div class="field" style="margin-top:8px"><textarea data-ik="notes" style="min-height:56px" aria-label="Details">${esc(i.notes)}</textarea></div>
+        <div class="field" style="margin:0"><input type="text" data-ik="tags" value="${esc((i.tags || []).join(", "))}" placeholder="tags" aria-label="Tags"></div></div>`).join("") : `<p class="small muted">Nothing here yet.</p>`}</div>
+    </div>
+    <div class="card"><h2>Turn them into angles for a job</h2>
+      <p class="small muted">Pick a job and Claude finds the honest connections, writes a resume line, a cover-letter hook and a talking point for each, and suggests unconventional ways to apply (a spec piece, a teardown, a pitch).</p>
+      ${jobPickerHTML("int", { compact: true })}${resumePickerHTML()}
+      ${p.interests.length ? `<label>Use these interests</label><div class="checks" style="margin-bottom:12px">${p.interests.map((i) => `<label class="check"><input type="checkbox" data-isel="${esc(i.id)}" ${picked(i) ? "checked" : ""}>${esc(i.title)}</label>`).join("")}</div>` : `<div class="notice info small" style="margin-bottom:10px">Add an interest above first, or run it anyway and Claude will cautiously work from your profile.</div>`}
+      <button class="btn primary" id="angRun"><span class="ai-dot"></span>Find angles</button>
+      ${slotHTML("angles")}
+    </div>
+  </div><div class="stack">
+    <div class="card"><h2>My posts and writing</h2>
+      <p class="small muted">Paste things you've actually written: social posts, replies, emails to friends, journal entries, a newsletter. Claude learns how you write and talk, and what you value, and uses it in everything it drafts. The more real and casual, the better.</p>
+      <div class="grid cols-2"><div class="field"><label>Where from</label><select id="postSrc">${POST_SOURCES.map((x) => `<option ${pdraft.source === x ? "selected" : ""}>${x}</option>`).join("")}</select></div>
+      <div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" id="postMulti" ${pdraft.multi ? "checked" : ""}>Several posts, separated by a line with ---</label></div></div>
+      <div class="field"><label>Text</label><textarea id="postText" class="tall">${esc(pdraft.text)}</textarea></div>
+      <div class="row"><button class="btn primary" id="postAdd">Add to my writing</button><span class="small muted">${p.posts.length} saved · ${totalWords.toLocaleString()} words${totalWords < 600 ? " (about 1,000+ words gives the best read)" : ""}</span></div>
+      ${p.posts.length ? `<div id="postList" style="margin-top:12px">${p.posts.map((x) => `<details class="card" style="margin-top:8px;background:var(--surface-2)"><summary class="row" style="cursor:pointer;flex-wrap:nowrap"><span class="badge">${esc(x.source || "post")}</span><span class="grow small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.text.replace(/\s+/g, " ").slice(0, 110))}</span><span class="small muted">${wordCount(x.text)}w</span></summary>
+        <p class="small" style="white-space:pre-wrap">${esc(x.text)}</p><div class="row end"><button class="btn small ghost danger" data-post-del="${esc(x.id)}">Delete</button></div></details>`).join("")}</div>` : ""}
+    </div>
+    <div class="card"><div class="card-head"><h2>My voice and values</h2><span class="spacer"></span><button class="btn small primary" id="voiceRun" ${p.posts.length || p.voiceSamples ? "" : "disabled"}><span class="ai-dot"></span>${g ? "Re-analyze" : "Analyze my writing"}</button></div>
+      ${slotHTML("voice")}
+      ${g ? `<p class="small muted">${g.updatedAt ? `Updated ${esc(fmtDate(g.updatedAt))}. ` : ""}${esc(g.confidence || "")} Edit anything that doesn't sound like you; every draft follows this.</p>
+        <div class="field"><label>Summary</label><textarea data-vg="summary" style="min-height:90px">${esc(g.summary)}</textarea></div>
+        ${VOICE_LISTS.map(([k, label]) => `<div class="field"><label>${label} <span class="hint">one per line</span></label><textarea data-vg="${k}" data-kind="lines" style="min-height:70px">${esc((g[k] || []).join("\n"))}</textarea></div>`).join("")}`
+        : `<p class="small muted">Add some posts, then analyze. The result is a guide you can edit. It also uses the voice samples on your Profile page.</p>`}
+    </div>
+  </div></div>`;
+
+  bindJobPicker(main);
+  bindResumePicker(main);
+  const flush = () => save("profile");
+  main.addEventListener("input", (e) => {
+    const el = e.target;
+    if (el.id === "intTitle") idraft.title = el.value;
+    if (el.id === "intNotes") idraft.notes = el.value;
+    if (el.id === "intTags") idraft.tags = el.value;
+    if (el.id === "postText") pdraft.text = el.value;
+    const card = el.closest("[data-int]");
+    if (card && el.dataset.ik) {
+      const it = p.interests.find((x) => x.id === card.dataset.int);
+      if (it) { it[el.dataset.ik] = el.dataset.ik === "tags" ? el.value.split(",").map((x) => x.trim()).filter(Boolean) : el.value; flush(); }
+    }
+    if (el.dataset.vg) { p.voiceGuide[el.dataset.vg] = el.dataset.kind === "lines" ? lines(el.value) : el.value; flush(); }
+  });
+  main.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.id === "postSrc") pdraft.source = el.value;
+    if (el.id === "postMulti") pdraft.multi = el.checked;
+    if (el.dataset.isel) {
+      const all = p.interests.map((x) => x.id);
+      const cur = new Set(S.ui.intSel == null ? all : S.ui.intSel);
+      el.checked ? cur.add(el.dataset.isel) : cur.delete(el.dataset.isel);
+      S.ui.intSel = all.every((id) => cur.has(id)) ? null : [...cur];
+    }
+  });
+  main.addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.id === "intAdd") {
+      if (!idraft.title.trim()) return toast("Give it a short name first.", "bad");
+      p.interests.unshift({ id: uid(), title: idraft.title.trim(), notes: idraft.notes.trim(), tags: idraft.tags.split(",").map((x) => x.trim()).filter(Boolean), createdAt: new Date().toISOString() });
+      S.ui.intDraft = { title: "", notes: "", tags: "" };
+      save("profile"); rerender();
+    }
+    const di = t.closest("[data-int-del]");
+    if (di && confirm("Delete this interest?")) { p.interests = p.interests.filter((x) => x.id !== di.dataset.intDel); if (S.ui.intSel) S.ui.intSel = S.ui.intSel.filter((id) => id !== di.dataset.intDel); save("profile"); rerender(); }
+    if (t.id === "postAdd") {
+      const parts = pdraft.multi ? pdraft.text.split(/\n\s*-{3,}\s*\n/) : [pdraft.text];
+      const fresh = parts.map((x) => x.trim()).filter((x) => x.length > 15);
+      if (!fresh.length) return toast("Paste some text first (at least a sentence).", "bad");
+      for (const text of fresh.reverse()) p.posts.unshift({ id: uid(), source: pdraft.source, text: text.slice(0, 8000), createdAt: new Date().toISOString() });
+      S.ui.postDraft = { source: pdraft.source, text: "", multi: pdraft.multi };
+      save("profile"); toast(`Added ${fresh.length} post${fresh.length > 1 ? "s" : ""}`); rerender();
+    }
+    const dp = t.closest("[data-post-del]");
+    if (dp && confirm("Delete this post?")) { p.posts = p.posts.filter((x) => x.id !== dp.dataset.postDel); save("profile"); rerender(); }
+    if (t.closest("#voiceRun")) {
+      save("profile", true).then(() => runAI("voice", "voiceProfile", { posts: p.posts }, {
+        label: "Reading how you write…", expect: 40,
+        onDone: (r) => { p.voiceGuide = { ...r.data, updatedAt: new Date().toISOString() }; save("profile"); if (currentRoute().id === "interests") rerender(); },
+      }));
+    }
+    if (t.closest("#angRun")) {
+      if (!hasJob()) return toast("Paste the job description first.", "bad");
+      const use = p.interests.filter((i) => S.ui.intSel == null || S.ui.intSel.includes(i.id));
+      save("profile", true).then(() => runAI("angles", "interestAngles", { resume: resumeForAI(pickedResume()), job: jobForAI(), interests: use }, { label: "Finding the honest connections and ways in…", expect: 60 }));
+    }
+  });
+});
+
+slots.voice = {
+  render: (r) => `<div class="notice good small" style="margin:8px 0"><div class="grow"><b>Voice guide updated.</b> ${esc(r.data.confidence || "")}</div></div>`,
+};
+
+slots.angles = {
+  render: (r) => {
+    const d = r.data;
+    const rel = (x) => `<span class="badge ${x === "strong" ? "good" : x === "moderate" ? "info" : "warn"}">${esc(x)}</span>`;
+    return `<hr><p>${esc(d.summary)}</p>
+    ${d.connections.length ? `<h4>Your interests, converted</h4>${d.connections.map((c, i) => `<div class="card" style="margin-top:8px;background:var(--surface-2)">
+      <div class="row">${rel(c.relevance)}<b class="grow">${esc(c.interest)}</b></div>
+      <p class="small">${esc(c.bridge)}</p>
+      <div class="small muted">Resume / portfolio line</div><p contenteditable="true">${esc(c.resumeLine)}</p>
+      <div class="small muted">Cover letter hook</div><p contenteditable="true">${esc(c.coverHook)}</p>
+      <div class="small muted">Interview talking point</div><p class="small">${esc(c.talkingPoint)}</p>
+      <div class="row"><button class="btn small" data-ang-hook="${i}">Use as cover letter hook</button><button class="btn small" data-ang-fact="${i}">Add line to tailoring facts</button><button class="btn small ghost" data-copy="${esc(c.resumeLine)}">Copy line</button></div></div>`).join("")}` : ""}
+    ${d.unconventional.length ? `<h4 style="margin-top:16px">Unconventional ways to apply</h4>${d.unconventional.map((u, i) => `<div class="card" style="margin-top:8px;background:var(--surface-2)">
+      <div class="row"><b class="grow">${esc(u.idea)}</b><span class="badge">${esc(u.format)}</span><span class="badge info">${esc(u.effort)}</span></div>
+      <p class="small"><b>Make:</b> ${esc(u.whatToMake)}</p><p class="small"><b>Why it works:</b> ${esc(u.whyItWorks)}</p><p class="small"><b>First step:</b> ${esc(u.firstStep)}</p>
+      <div class="row"><button class="btn small" data-ang-pitch="${i}">Write the pitch message</button></div></div>`).join("")}` : ""}
+    ${d.openers.length ? `<h4 style="margin-top:16px">Opening lines in your voice</h4><ul class="list">${d.openers.map((o) => `<li class="row"><span class="grow" contenteditable="true">${esc(o)}</span><button class="btn small ghost" data-copy="${esc(o)}">Copy</button></li>`).join("")}</ul>` : ""}
+    ${d.skipped.length ? `<h4 style="margin-top:16px">Left out (no honest connection)</h4>${list(d.skipped.map((s) => `${s.interest}: ${s.reason}`))}` : ""}`;
+  },
+  bind: (el, r) => {
+    const d = r.data;
+    const toCover = (hook, format) => { const o = S.ui.coverOpts ||= COVER_DEFAULTS(); o.hook = hook; if (format) o.format = format; go("cover"); };
+    el.addEventListener("click", (e) => {
+      const h = e.target.closest("[data-ang-hook]"), f = e.target.closest("[data-ang-fact]"), pi = e.target.closest("[data-ang-pitch]");
+      if (h) toCover(d.connections[+h.dataset.angHook].coverHook);
+      if (pi) { const u = d.unconventional[+pi.dataset.angPitch]; toCover(`${u.idea}. ${u.whatToMake}`, "pitch"); }
+      if (f) {
+        const t = S.ui.tailorOpts ||= { intensity: "balanced", keepLength: true, facts: "", notes: "" };
+        t.facts = `${t.facts ? `${t.facts}\n` : ""}${d.connections[+f.dataset.angFact].resumeLine}`;
+        toast("Added to Extra facts in Evaluate & Tailor. Replace any [brackets] with real numbers first.");
+      }
+    });
+  },
+};
 
 view("resumes", "Resumes", (main) => {
   const items = S.resumes.items;
@@ -874,7 +1145,7 @@ view("resumes", "Resumes", (main) => {
         <div class="dropzone" id="drop" tabindex="0" role="button" aria-label="Upload a resume file"><b>Drop a PDF, DOCX or TXT</b><br><span class="small">or click to choose</span></div>
         <input type="file" id="file" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden>
         <details style="margin-top:12px"><summary class="small" style="cursor:pointer">Paste text instead</summary>
-          <div class="field" style="margin-top:8px"><label>Name</label><input type="text" id="pasteName" placeholder="Motion resume 2026"></div>
+          <div class="field" style="margin-top:8px"><label>Name</label><input type="text" id="pasteName" placeholder="${esc(fh("resumeName"))}"></div>
           <div class="field"><textarea id="pasteText" class="tall" placeholder="Paste your resume text…"></textarea></div>
           <button class="btn" id="pasteSave">Save pasted resume</button>
         </details>
@@ -929,7 +1200,7 @@ function resumeDetailHTML(r) {
     ${!r.structured ? `<div class="notice info" style="margin-bottom:10px"><div class="grow">To use templates, the format lock and tailoring, Claude reads this resume into sections (wording copied exactly, nothing improved).</div><button class="btn small primary" id="resStructure"><span class="ai-dot"></span>Structure it</button></div>${slotHTML("structure")}` : ""}
     <div class="tabs" role="tablist">${[["preview", "Preview & export", !!r.structured], ["edit", "Edit", true], ["text", "Plain text", true]].filter((x) => x[2]).map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-rtab="${k}">${l}</button>`).join("")}</div>
     <div id="resTab">
-      ${tab === "preview" && r.structured ? `${r.structured.format ? `<p class="small muted">Detected format: ${esc(r.structured.format.headingCase)} headings · bullet “${esc(r.structured.format.bulletChar)}” · ${esc(r.structured.format.dateStyle)} · ${esc(r.structured.format.itemLayout)}</p>` : ""}${resumeExportBar("res")}` : ""}
+      ${tab === "preview" && r.structured ? `${r.structured.format ? `<p class="small muted">Detected format: ${esc(r.structured.format.headingCase)} headings · bullet “${esc(r.structured.format.bulletChar)}” · ${esc(r.structured.format.dateStyle)} · ${esc(r.structured.format.itemLayout)}${r.structured.format.page ? "" : " · page layout not measured"} <button class="btn small ghost" id="resRestructure" title="Re-check line breaks, separators and date placement against your original, without using AI">Fix formatting</button></p>${slotHTML("structure")}` : ""}${resumeExportBar("res")}` : ""}
       ${tab === "edit" ? (r.structured ? `<div id="resEditor">${structuredEditorHTML(r.structured)}</div><p class="small muted" style="margin-top:8px">Changes save automatically.</p>` : `<div class="field"><label>Resume text</label><textarea id="resText" class="xtall">${esc(r.text)}</textarea></div>`) : ""}
       ${tab === "text" ? `<div class="row" style="margin-bottom:8px"><button class="btn small" data-copy-from="#plainText">Copy</button><button class="btn small" id="dlTxt">Download .txt</button></div><textarea id="plainText" class="xtall mono" readonly>${esc(r.structured ? toText(r.structured) : r.text)}</textarea>` : ""}
     </div></div>`;
@@ -953,6 +1224,16 @@ function bindResumeDetail(main, r) {
     rerender();
   });
   $("#resStructure")?.addEventListener("click", () => structureResume(r));
+  $("#resRestructure")?.addEventListener("click", async () => {
+    try {
+      const x = await api("POST", "/api/relayout", { structured: r.structured, text: r.text, layout: r.layout || null });
+      r.structured = x.structured;
+      if (x.measured) r.layout = x.layout;
+      save("resumes");
+      toast(x.measured ? "Formatting re-applied from the original file" : "Formatting re-checked from the text. Re-upload the file for exact page size, margins and fonts.");
+      rerender();
+    } catch (e) { toast(e.message, "bad"); }
+  });
   $$("[data-rtab]", main).forEach((b) => b.addEventListener("click", () => { S.ui.resumeTab = b.dataset.rtab; rerender(); }));
   if (r.structured) bindResumeExport(main, "res", () => r.structured);
   const ed = $("#resEditor");
@@ -1132,7 +1413,7 @@ view("evaluate", "Evaluate & Tailor", (main) => {
     if (!hasJob()) return toast("Paste the job description first.", "bad");
     if (!S.status.aiReady) return runAI("tailor", "tailor", {});
     if (!r.structured) {
-      await runAI("structure", "structureResume", { text: r.text }, { label: "Step 1 of 2: reading your resume's structure…", expect: 40, onDone: (x) => { r.structured = x.data; save("resumes"); } });
+      await runAI("structure", "structureResume", { text: r.text, layout: r.layout || null }, { label: "Step 1 of 2: reading your resume's structure…", expect: 40, onDone: (x) => { r.structured = x.data; save("resumes"); } });
       if (!r.structured) return;
     }
     const answers = [t.facts, ...(S.ui.evalAnswers || []).filter((a) => a?.a?.trim()).map((a) => `Q: ${a.q}\nA: ${a.a}`)].filter(Boolean).join("\n\n");
@@ -1145,6 +1426,16 @@ view("evaluate", "Evaluate & Tailor", (main) => {
   });
 });
 
+// What was actually searched for in the resume, so a "missing" claim can be checked at a glance.
+function evidencePanel(v, d) {
+  if (!v?.items) return "";
+  const chip = (i) => `<span class="chip ${i.status === "direct" ? "good" : i.status === "implied" ? "info" : "bad"}" title="${esc(i.line ? `${i.via}: ${i.line}` : "Searched the whole resume; not found")}">${esc(i.skill)}${i.status === "implied" ? ` ← ${esc(i.via)}` : ""}</span>`;
+  const fixes = [...(v.removed || []).map((r) => `Removed “${r.requirement}” as a gap: ${r.evidence}`), ...(v.downgraded || []).map((r) => `“${r.requirement}” is covered (${r.evidence}); reduced to a wording suggestion`)];
+  return `<hr><h4>Evidence check <span class="hint">searched your resume text for every skill the posting names${v.coverage != null ? ` · ${v.coverage}% covered` : ""}</span></h4>
+    ${v.items.length ? `<div class="chips">${v.items.map(chip).join("")}</div><p class="small muted" style="margin-top:6px">Green = named on your resume. Blue = covered by a tool you list. Red = not found anywhere. Hover a chip for the line it came from.</p>` : `<p class="small muted">The posting doesn't name specific tools or skills I can check.</p>`}
+    ${fixes.length ? `<div class="notice good small" style="margin-top:8px"><div class="grow"><b>Corrected after checking:</b><ul class="plain">${fixes.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>${v.scoreAdjustment ? `<span class="muted">Fit score raised by ${v.scoreAdjustment} (from ${esc(d.verification_originalFit)}) to account for this.</span>` : ""}</div></div>` : ""}`;
+}
+
 slots.evaluate = {
   render: (r) => {
     const d = r.data;
@@ -1152,10 +1443,10 @@ slots.evaluate = {
     return `<div class="card"><div class="row" style="flex-wrap:nowrap;align-items:flex-start">${scoreRing(Math.round(d.fitScore))}<div class="grow">
       <div class="row"><span class="badge ${vClass}">${esc(d.verdict)}</span><span class="badge accent">${esc(d.recommendation)}</span></div>
       <p style="margin:8px 0 0;font-size:1.05rem" contenteditable="true">${esc(d.headline)}</p></div></div>
+      ${evidencePanel(d.verification, d)}
       <hr><h4>What a recruiter sees in 6 seconds</h4><p contenteditable="true">${esc(d.recruiterSixSeconds)}</p>
       <div class="grid cols-2"><div><h4>Strengths</h4><ul class="list">${d.strengths.map((s) => `<li><b contenteditable="true">${esc(s.point)}</b><div class="small muted" contenteditable="true">${esc(s.evidence)}</div></li>`).join("")}</ul></div>
-      <div><h4>Gaps</h4><ul class="list">${d.gaps.map((g) => `<li><div class="row">${sevBadge(g.severity)}<b class="grow">${esc(g.requirement)}</b></div><div class="small muted">${esc(g.status)}</div>${g.resumeEvidence ? `<div class="small evidence ${g.disputed ? "disputed" : ""}">${g.disputed ? "<b>Check this one:</b> your resume says " : "On your resume: "}“${esc(g.resumeEvidence)}”${g.disputed ? ". If that covers it, ignore this gap." : ""}</div>` : ""}<div class="small" contenteditable="true">${esc(g.suggestion)}</div></li>`).join("") || '<li class="muted">No major gaps.</li>'}</ul></div></div>
-      ${r.evidence ? `<p class="small muted" style="margin-top:10px">Checked against your resume text: ${r.evidence.found} of the job's terms were found there and given to the AI as fact.${r.evidence.rechecked ? ` The first pass called ${r.evidence.rechecked} thing${r.evidence.rechecked > 1 ? "s" : ""} missing that your resume does show, so it was sent back and re-evaluated.` : ""}${r.evidence.disputed ? ` ${r.evidence.disputed} gap${r.evidence.disputed > 1 ? "s are" : " is"} still flagged “check this one”.` : ""} Think it got something wrong? Put the facts in “Extra facts” below and evaluate again.</p>` : ""}
+      <div><h4>Gaps</h4><ul class="list">${d.gaps.map((g) => `<li><div class="row">${sevBadge(g.severity)}<b class="grow">${esc(g.requirement)}</b></div><div class="small muted">${esc(g.status)}</div><div class="small" contenteditable="true">${esc(g.suggestion)}</div></li>`).join("") || '<li class="muted">No major gaps.</li>'}</ul></div></div>
       <hr><h4>Section by section</h4><ul class="list">${d.sectionFeedback.map((s) => `<li><b>${esc(s.section)}:</b> <span contenteditable="true">${esc(s.feedback)}</span></li>`).join("")}</ul>
       <hr><h4>Portfolio / reel</h4><p contenteditable="true">${esc(d.portfolioAdvice)}</p>
       ${d.questionsForYou?.length ? `<hr><h4>Questions only you can answer</h4><p class="small muted">Your answers are passed to tailoring as true facts. Skip any you'd rather not answer.</p>
@@ -1177,7 +1468,7 @@ slots.evaluate = {
       toast(b.dataset.track === "applied" ? "Marked as applied. Follow-up set for a week from now." : "Added to tracker");
       renderNav();
     });
-    $("#evSave", el)?.addEventListener("click", () => saveDocument("evaluation", `Evaluation: ${S.ui.job.title || "job"} @ ${S.ui.job.company || ""}`, { ...r.data, edited: el.innerText }));
+    $("#evSave", el)?.addEventListener("click", () => saveOrUpdateDoc("evaluation", `Evaluation: ${S.ui.job.title || "job"} @ ${S.ui.job.company || ""}`, { ...r.data, edited: el.innerText }));
   },
 };
 
@@ -1335,7 +1626,7 @@ S.ui.verify = {};
 function searchDefaults() {
   const f = activeFocus();
   const src = (S.status.sources || []).filter((s) => s.active && s.id !== "web").map((s) => s.id);
-  return { queries: (f.roles || []).slice(0, 3).join(", "), location: "", remoteOnly: false, maxAgeDays: 14, types: [], sources: src };
+  return { queries: (f.roles || []).slice(0, 3).join(", "), location: "", remoteOnly: false, maxAgeDays: 14, types: [], gigs: true, sources: src };
 }
 
 async function runSearch() {
@@ -1349,9 +1640,10 @@ async function runSearch() {
   refreshSlot(key);
   updateNavBusy();
   try {
-    const r = await api("POST", "/api/jobs/search", { queries: csv(f.queries), location: f.location, remoteOnly: f.remoteOnly, maxAgeDays: Number(f.maxAgeDays), types: f.types, sources: f.sources }, { signal: ctrl.signal });
+    const r = await api("POST", "/api/jobs/search", { queries: csv(f.queries), location: f.location, remoteOnly: f.remoteOnly, maxAgeDays: Number(f.maxAgeDays), types: f.types, gigs: !!f.gigs, sources: f.sources }, { signal: ctrl.signal });
     r.at = new Date().toISOString();
     S.results.jobs = r;
+    for (const j of r.jobs) if (j.verified) S.ui.verify[j.url] = j.verified;
     S.ui.lastSearch = { at: r.at, jobs: r.jobs.slice(0, 120).map((j) => ({ ...j, description: j.description.slice(0, 1500) })) };
     ls.set("lastSearch", S.ui.lastSearch);
   } catch (e) {
@@ -1363,23 +1655,74 @@ async function runSearch() {
   }
 }
 
+function agencyPanelHTML(f) {
+  const list = S.status.agencies || [];
+  if (!list.length) return "";
+  const role = csv(f.queries)[0] || "motion designer";
+  const link = (a) => `https://www.google.com/search?q=${encodeURIComponent(`${a.name.replace(/\s*\(.*\)/, "")} ${role} contract OR freelance jobs`)}`;
+  return `<details class="card" style="margin-top:14px"><summary class="small" style="cursor:pointer"><span>Target agencies &amp; staffing firms <span class="hint">where contract gigs come from</span></span></summary>
+    <p class="small muted" style="margin:8px 0">Searches run in a new tab for “${esc(role)}”. Register with several staffing agencies: their recruiters call you when a contract opens. Also add studios you like to the company boards in Settings.</p>
+    <div class="row" style="gap:8px">${list.map((a) => `<a class="btn small" target="_blank" rel="noopener" href="${esc(link(a))}" title="${esc(a.note)}">${esc(a.name)}</a>`).join("")}</div></details>`;
+}
+
+const REGION_CLASS = { us: "good", abroad: "warn", mixed: "info", global: "info", unknown: "" };
+function regionBadge(j) {
+  const r = j.region || { id: "unknown", label: "Location unclear", note: "Search again to see where this job is based." };
+  const flag = { us: "🇺🇸 ", abroad: "🌍 ", global: "🌐 " }[r.id] || "";
+  return `<span class="badge ${REGION_CLASS[r.id] || ""}" title="${esc(r.note)}">${flag}${esc(r.label)}</span>`;
+}
+const EMPLOYER_LABEL = { staffing: "Staffing agency", agency: "Agency / studio" };
+function employerBadge(j) {
+  const l = EMPLOYER_LABEL[j.employerKind];
+  return l ? `<span class="badge accent" title="${j.employerKind === "staffing" ? "A staffing or recruiting firm placing contractors with its clients" : "A creative agency or studio that may hire freelancers"}">${l}</span>` : "";
+}
+
+document.addEventListener("input", (e) => { const t = e.target; if (t && t.type === "range") t.style.setProperty("--p", `${((t.value - (t.min || 0)) / ((t.max || 100) - (t.min || 0))) * 100}%`); });
+
 const isSaved = (id) => S.savedJobs.items.some((j) => j.id === id);
+
+const isGone = (j) => { const v = S.ui.verify[j.url] || j.verified; return !!v && (v.status === "closed" || v.status === "likely-closed"); };
+const payLine = (j) => (j.pay ? (j.pay.text ? `${j.pay.label}: ${j.pay.text}` : j.pay.kind === "unknown" ? "" : `Likely ${j.pay.label.toLowerCase()}, amount not listed`) : j.salary || "");
+
+// What kind of pay it is, the figure the posting states, and where that figure came from.
+function payHTML(j) {
+  const p = j.pay;
+  if (!p) return j.salary ? `<div class="pay"><span class="badge">Pay</span><b>${esc(j.salary)}</b></div>` : "";
+  const guess = p.min == null && p.kind !== "unknown";
+  const kind = guess ? `Likely ${p.label.toLowerCase()}` : p.label;
+  const amount = p.text ? `<b>${esc(p.text)}</b>${p.annualText ? `<span class="muted">${esc(p.annualText)}</span>` : ""}` : `<span class="muted">${p.kind === "unknown" ? "no pay details in the posting" : "amount not listed"}</span>`;
+  const src = p.min == null ? "" : p.estimated ? "job board's estimate, not the employer's" : p.from === "listing" ? "from the listing's pay field" : "found in the description";
+  return `<div class="pay" title="${esc(p.note)}"><span class="badge ${p.min != null ? "good" : guess ? "" : "warn"}">${esc(kind)}</span>${amount}${src ? `<span class="faint">${esc(src)}</span>` : ""}</div>`;
+}
+
+// The seven things the fit score is made of, each with its points and the reason.
+function fitHTML(j) {
+  const f = j.fit || {};
+  const why = (f.why || []).length ? `<div class="fit-line"><span class="fit-tag good">Why it fits</span><span>${esc(f.why.slice(0, 3).join(" · "))}</span></div>` : "";
+  const con = (f.concerns || []).length ? `<div class="fit-line"><span class="fit-tag bad">Watch out</span><span>${esc(f.concerns.slice(0, 3).join(" · "))}</span></div>` : "";
+  if (!f.breakdown) return `${why}${f.missingSkills?.length ? `<div class="muted">Skills they list that you haven't: ${esc(f.missingSkills.slice(0, 6).join(", "))}</div>` : ""}`;
+  const rows = f.breakdown.map((b) => `<div class="fit-row ${b.tone || ""}"><span class="fit-label">${esc(b.label)}</span><span class="meter"><span style="width:${Math.round((b.points / b.max) * 100)}%"></span></span><span class="fit-pts">${b.points}<i>/${b.max}</i></span><span class="fit-note">${esc(b.note)}</span></div>`).join("");
+  const adj = (f.adjustments || []).map((a) => `<div class="fit-row bad"><span class="fit-label">Adjustment</span><span></span><span class="fit-pts">${a.points}</span><span class="fit-note">${esc(a.label)}</span></div>`).join("");
+  return `${why}${con}<details class="fit-details"><summary>How this ${f.score} was worked out</summary><div class="fit-grid">${rows}${adj}</div>${f.confidenceNote ? `<p class="small muted" style="margin:8px 0 0">${esc(f.confidenceNote)}</p>` : ""}${f.missingSkills?.length ? `<p class="small muted" style="margin:8px 0 0">Skills they name that aren't on your resume: ${esc(f.missingSkills.slice(0, 8).join(", "))}</p>` : ""}</details>`;
+}
 
 function jobCardHTML(j) {
   jobIndex.set(j.id, j);
-  const v = S.ui.verify[j.url];
-  const vBadge = v ? `<span class="badge ${v.status === "open" ? "good" : v.status === "closed" || v.status === "likely-closed" ? "bad" : ""}" title="${esc(v.reason)}">${v.status === "open" ? "Still open" : v.status === "closed" ? "Closed" : v.status === "likely-closed" ? "Likely closed" : v.status === "checking" ? "Checking…" : "Couldn't verify"}</span>` : "";
+  const v = S.ui.verify[j.url] || j.verified;
+  const when = v?.checkedAt ? ` · checked ${ago(v.checkedAt)}` : "";
+  const vBadge = v ? `<span class="badge ${v.status === "open" ? "good" : v.status === "closed" || v.status === "likely-closed" ? "bad" : ""}" title="${esc(v.reason)}">${v.status === "open" ? `Open${when}` : v.status === "closed" ? "Closed" : v.status === "likely-closed" ? "Likely closed" : v.status === "checking" ? "Checking…" : "Couldn't confirm it's open"}</span>` : "";
   const typeClass = /Contract|Freelance|Temporary/.test(j.type) ? "warn" : j.type === "Full-time" ? "good" : "";
   const tr = trackedFor(j);
   const applied = tr && tr.status !== "saved";
   const trBadge = tr ? `<span class="badge ${applied ? "good" : "accent"}">${applied ? `${STATUS_LABEL[tr.status]}${tr.appliedAt ? ` ${fmtDate(tr.appliedAt)}` : ""}` : "In tracker"}</span>` : "";
   return `<article class="card job" data-job="${esc(j.id)}">
     <div><h3><a href="${esc(j.applyUrl || j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a></h3>
-      <div class="meta"><b>${esc(j.company)}</b><span>${esc(j.location || "")}</span>${j.salary ? `<span>${esc(j.salary)}</span>` : ""}<span>${j.postedAt ? ago(j.postedAt) : esc(j.postedText || "date unknown")}</span></div>
-      <div class="row" style="margin-top:6px;gap:6px"><span class="badge ${typeClass}">${esc(j.type)}</span>${j.remote ? '<span class="badge info">Remote</span>' : ""}<span class="badge">${esc(j.source)}${j.via ? ` · ${esc(j.via)}` : ""}</span>${(j.alsoOn || []).length ? `<span class="badge" title="Also listed on">also on ${esc(j.alsoOn.join(", "))}</span>` : ""}${vBadge}${trBadge}</div>
+      <div class="meta"><b>${esc(j.company)}</b><span>${esc(j.location || "")}</span><span>${j.postedAt ? ago(j.postedAt) : esc(j.postedText || "date unknown")}</span></div>
+      ${payHTML(j)}
+      <div class="row" style="margin-top:8px;gap:6px"><span class="badge ${typeClass}">${esc(j.type)}</span>${regionBadge(j)}${employerBadge(j)}${levelOf(j).id !== "unknown" ? `<span class="badge ${levelOf(j).rank >= 3 ? "warn" : "accent"}" title="${esc(levelOf(j).why)}">${esc(levelOf(j).label)}</span>` : ""}${j.remote ? '<span class="badge info">Remote</span>' : ""}${j.hidden ? '<span class="badge accent" title="Found in a post or thread, not on a job board">Hidden find</span>' : ""}<span class="badge">${esc(j.source)}${j.via ? ` · ${esc(j.via)}` : ""}</span>${(j.alsoOn || []).length ? `<span class="badge" title="Also listed on">also on ${esc(j.alsoOn.join(", "))}</span>` : ""}${vBadge}${trBadge}</div>
     </div>
-    <div class="side">${scoreRing(j.fit?.score ?? 0, true)}<span class="small muted">fit</span></div>
-    <div class="full small">${(j.fit?.why || []).length ? `<span class="muted">Why: ${esc(j.fit.why.join(" · "))}</span>` : ""}${j.fit?.missingSkills?.length ? `<div class="muted">Skills they list that you haven't: ${esc(j.fit.missingSkills.slice(0, 6).join(", "))}</div>` : ""}</div>
+    <div class="side">${scoreRing(j.fit?.score ?? 0, true)}<span class="small muted">fit${j.fit?.confidence === "low" ? " (rough)" : ""}</span></div>
+    <div class="full small">${fitHTML(j)}</div>
     ${(j.flags || []).length ? `<div class="full">${j.flags.map((f) => `<div class="flag ${f.level}">${esc(f.text)}</div>`).join("")}</div>` : ""}
     <div class="full row" style="gap:6px">
       <button class="btn small ${isSaved(j.id) ? "" : "primary"}" data-ja="save">${isSaved(j.id) ? "Saved ✓" : "Save"}</button>
@@ -1389,7 +1732,7 @@ function jobCardHTML(j) {
       <button class="btn small" data-ja="network">Referrals</button>
       ${applied ? "" : `<button class="btn small" data-ja="applied">I applied</button>`}
       ${tr ? "" : `<button class="btn small" data-ja="track">Track</button>`}
-      <button class="btn small ghost" data-ja="verify">Verify still open</button>
+      <button class="btn small ghost" data-ja="verify">Check it's still open</button>
       <button class="btn small ghost" data-ja="desc" aria-expanded="false">Details</button>
     </div>
     <div class="full desc" hidden>${esc(j.description)}</div>
@@ -1406,7 +1749,7 @@ const leadsAt = (company) => S.leads.items.filter((l) => l.rating !== "not" && s
 function trackJob(j, status = "saved", extra = {}) {
   let t = trackedFor(j);
   if (!t) {
-    t = { id: uid(), jobId: j.id, company: j.company, role: j.title, url: j.applyUrl || j.url, location: j.location, type: j.type, salary: j.salary, description: j.description, status: "saved", savedAt: today(), appliedAt: "", followUpAt: "", contacts: "", notes: "", resumeId: "", coverId: "", source: j.source || "", history: [{ status: "saved", at: new Date().toISOString() }], ...extra };
+    t = { id: uid(), jobId: j.id, company: j.company, role: j.title, url: j.applyUrl || j.url, location: j.location, type: j.type, salary: typeof payLine === "function" ? payLine(j) : j.salary, description: j.description, status: "saved", savedAt: today(), appliedAt: "", followUpAt: "", contacts: "", notes: "", resumeId: "", coverId: "", source: j.source || "", history: [{ status: "saved", at: new Date().toISOString() }], ...extra };
     S.tracker.items.unshift(t);
   }
   // Marking applied moves a saved entry forward; it never moves an interview back.
@@ -1422,14 +1765,42 @@ function trackJob(j, status = "saved", extra = {}) {
 async function verifyJobs(js) {
   for (const j of js) S.ui.verify[j.url] = { status: "checking", reason: "" };
   redrawJobBadges(js);
-  const urls = js.map((j) => j.url);
   try {
-    const r = urls.length === 1 ? { results: { [urls[0]]: await api("POST", "/api/jobs/verify", { url: urls[0] }) } } : await api("POST", "/api/jobs/verify", { urls });
-    Object.assign(S.ui.verify, r.results);
+    const r = await api("POST", "/api/jobs/verify", { items: js.map((j) => ({ url: j.url, applyUrl: j.applyUrl })) });
+    for (const j of js) { const v = r.results[j.url]; if (v) { S.ui.verify[j.url] = v; j.verified = v; } else delete S.ui.verify[j.url]; }
   } catch (e) {
-    for (const u of urls) S.ui.verify[u] = { status: "unknown", reason: e.message };
+    for (const j of js) S.ui.verify[j.url] = { status: "unknown", reason: e.message };
   }
   redrawJobBadges(js);
+}
+
+// Results kept from an earlier visit go stale: re-open the postings and drop any that have closed since.
+const RECHECK_AFTER = 6 * 3600000;
+async function freshenResults(r, storeKey) {
+  const due = r.jobs.slice(0, 60).filter((j) => /^https?:/.test(j.url || "") && (!j.verified?.checkedAt || Date.now() - new Date(j.verified.checkedAt).getTime() > RECHECK_AFTER));
+  if (!due.length) return 0;
+  const res = await api("POST", "/api/jobs/verify", { items: due.map((j) => ({ url: j.url, applyUrl: j.applyUrl })) });
+  for (const j of due) { const v = res.results[j.url]; if (v) { j.verified = v; S.ui.verify[j.url] = v; } }
+  const before = r.jobs.length;
+  r.jobs = r.jobs.filter((j) => !isGone(j));
+  if (S.ui[storeKey]) { S.ui[storeKey] = { ...S.ui[storeKey], jobs: r.jobs.slice(0, 120).map((j) => ({ ...j, description: (j.description || "").slice(0, 1500) })) }; ls.set(storeKey, S.ui[storeKey]); }
+  return before - r.jobs.length;
+}
+function freshenOnce(r, storeKey, slot) {
+  if (!r || !r.restored || r.freshened) return;
+  r.freshened = "checking";
+  freshenResults(r, storeKey).then((n) => { r.freshened = "done"; r.closedRemoved = n; }, () => { r.freshened = "failed"; }).finally(() => { refreshSlot(slot); if (["", "#/", "#/dashboard"].includes(location.hash)) rerender(); });
+}
+// Saved jobs are kept even when they close, but they are re-checked once a day so the badge is honest.
+async function recheckSaved() {
+  if (S.ui.savedChecked) return; S.ui.savedChecked = true;
+  const due = S.savedJobs.items.filter((j) => /^https?:/.test(j.url || "") && (!j.verified?.checkedAt || Date.now() - new Date(j.verified.checkedAt).getTime() > 24 * 3600000)).slice(0, 60);
+  if (!due.length) return;
+  try {
+    const res = await api("POST", "/api/jobs/verify", { items: due.map((j) => ({ url: j.url, applyUrl: j.applyUrl })) });
+    for (const j of due) { const v = res.results[j.url]; if (v) { j.verified = v; S.ui.verify[j.url] = v; } }
+    save("savedJobs"); redrawJobBadges(due);
+  } catch { /* offline: keep the old badges */ }
 }
 function redrawJobBadges(js) {
   for (const j of js) {
@@ -1468,22 +1839,87 @@ function bindJobActions(root) {
   });
 }
 
-function filteredJobs(all) {
-  const f = S.ui.jf ||= { type: "", remote: "", source: "", minFit: 0, within: 0, text: "", sort: "fit" };
-  let js = all.filter((j) => (!f.type || j.type === f.type) && (!f.remote || (f.remote === "remote" ? j.remote : !j.remote)) && (!f.source || j.source === f.source) && (j.fit?.score ?? 0) >= f.minFit && (!f.within || !j.postedAt || Date.now() - new Date(j.postedAt).getTime() <= f.within * 86400000));
+const jfDefaults = () => ({ type: "", remote: "", region: "", employer: "", source: "", minFit: 0, within: 0, text: "", sort: "fit", maxLevel: maxLevelFromText(activeFocus().seniority), hideIntern: false, showUnknown: true });
+
+const regionOk = (j, want) => !want || (want === "us" ? ["us", "mixed"].includes(j.region?.id) : want === "abroad" ? ["abroad", "mixed", "global"].includes(j.region?.id) : j.region?.id === want);
+
+function filteredJobs(all, { ignoreLevel = false } = {}) {
+  const f = S.ui.jf ||= jfDefaults();
+  let js = all.filter((j) => (!f.type || j.type === f.type) && (!f.remote || (f.remote === "remote" ? j.remote : !j.remote)) && (!f.source || j.source === f.source) && regionOk(j, f.region) && (!f.employer || (f.employer === "agencies" ? ["agency", "staffing"].includes(j.employerKind) : j.employerKind === f.employer)) && (j.fit?.score ?? 0) >= f.minFit && (!f.within || !j.postedAt || Date.now() - new Date(j.postedAt).getTime() <= f.within * 86400000) && (ignoreLevel || passesLevel(j, f)));
   if (f.text) { const t = f.text.toLowerCase(); js = js.filter((j) => `${j.title} ${j.company} ${j.location} ${j.description}`.toLowerCase().includes(t)); }
   if (f.sort === "new") js = [...js].sort((a, b) => new Date(b.postedAt || 0) - new Date(a.postedAt || 0));
   return js;
 }
+
+// ================= Hidden opportunities =================
+// Posts and threads that never reach a job board: Hacker News "who is hiring" and
+// freelancer threads, Mastodon hashtags, plus an optional Claude web hunt.
+const HID_SOURCES = [["hn", "Hacker News", "“Who is hiring?” and “Seeking freelancer?” threads"], ["mastodon", "Mastodon", "public #hiring and field hashtags"]];
+const hidDefaults = () => { const f = activeFocus(); return { queries: [...(f.roles || []).slice(0, 4), ...(f.keywords || []).slice(0, 4)].join(", "), maxAgeDays: 30, sources: ["hn", "mastodon"], minFit: 0, text: "" }; };
+
+function hiddenHTML() {
+  const h = S.ui.hid ||= hidDefaults(); const web = S.status.ai?.webSearch && S.status.aiReady;
+  if (!S.results.hidden && S.ui.lastHidden) S.results.hidden = { ...S.ui.lastHidden, status: {}, restored: true };
+  return `<form class="card" id="hiddenForm">
+    <div class="notice info" style="margin-bottom:12px"><div class="grow"><b>The openings job boards never show you.</b> This reads public posts where people ask for help: Reddit hiring threads, Hacker News “who is hiring” and freelancer threads, and Mastodon hashtags. Matches are ranked against your active focus. Treat posts as leads to reach out to, not formal applications.</div></div>
+    <div class="grid cols-3">
+      <div class="field" style="grid-column:span 2"><label>Looking for <span class="hint">comma-separated; from your active focus</span></label><input type="text" name="queries" value="${esc(h.queries)}"></div>
+      <div class="field"><label>Posted within</label><select name="maxAgeDays">${[7, 14, 30, 60].map((d) => `<option value="${d}" ${+h.maxAgeDays === d ? "selected" : ""}>${d} days</option>`).join("")}</select></div>
+    </div>
+    <div class="row" style="margin-bottom:6px">${HID_SOURCES.map(([id, n, note]) => `<label class="check" title="${esc(note)}"><input type="checkbox" name="sources" value="${id}" ${h.sources.includes(id) ? "checked" : ""}>${n}</label>`).join("")}
+      <label class="check" title="${web ? `${S.status.ai?.provider === "claude" ? "Claude" : "Your AI"} searches the open web for obscure postings: forums, social posts, studio pages, newsletters. Takes 1-2 minutes and uses AI credits.` : "Needs an AI key, and for non-Claude AIs a working web search (Settings)."}" style="${web ? "" : "opacity:.55"}"><input type="checkbox" name="sources" value="ai" ${h.sources.includes("ai") && web ? "checked" : ""} ${web ? "" : "disabled"}>✨ AI web hunt <span class="hint">${web ? (S.status.ai?.provider === "claude" ? "(Claude)" : "(AI + web search)") : "(needs setup)"}</span></label></div>
+    <div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Hunt for hidden opportunities</button><button class="btn ghost" type="button" id="hidReset">Reset to focus</button></div>
+  </form>
+  <div style="margin-top:14px">${slotHTML("hidden")}</div>`;
+}
+
+async function runHidden() {
+  const h = S.ui.hid, key = "hidden"; if (S.pending[key]) return;
+  const ctrl = new AbortController(); const ai = h.sources.includes("ai");
+  S.pending[key] = { label: ai ? "Reading Hacker News and Mastodon, and Claude is searching the open web…" : "Reading Hacker News and Mastodon…", expect: ai ? 90 : 20, t0: Date.now(), ctrl };
+  delete S.errors[key]; refreshSlot(key); updateNavBusy();
+  try {
+    const r = await api("POST", "/api/hidden/search", { queries: csv(h.queries), maxAgeDays: Number(h.maxAgeDays), sources: h.sources }, { signal: ctrl.signal });
+    S.results.hidden = r; S.ui.lastHidden = { at: r.at, jobs: r.jobs.slice(0, 100).map((j) => ({ ...j, description: j.description.slice(0, 1500) })) }; ls.set("lastHidden", S.ui.lastHidden);
+  } catch (e) { if (e.name !== "AbortError") S.errors[key] = e; } finally { delete S.pending[key]; refreshSlot(key); updateNavBusy(); }
+}
+
+function bindHidden(main) {
+  const h = S.ui.hid, form = $("#hiddenForm", main);
+  form.addEventListener("change", () => { const fd = new FormData(form); Object.assign(h, { queries: fd.get("queries"), maxAgeDays: fd.get("maxAgeDays"), sources: fd.getAll("sources") }); });
+  form.addEventListener("input", (e) => { if (e.target.name === "queries") h.queries = e.target.value; });
+  form.addEventListener("submit", (e) => { e.preventDefault(); form.dispatchEvent(new Event("change")); if (!h.sources.length) return toast("Pick at least one source.", "bad"); runHidden(); });
+  $("#hidReset").addEventListener("click", () => { S.ui.hid = hidDefaults(); rerender(); });
+}
+
+slots.hidden = {
+  empty: () => `<div class="card empty">Hunt to see openings from posts and threads. Hacker News and Mastodon work without any keys.</div>`,
+  render: (r) => {
+    const h = S.ui.hid ||= hidDefaults(); const st = Object.entries(r.status || {}); const names = { hn: "Hacker News", mastodon: "Mastodon", ai: "AI web hunt" };
+    return `<div class="card"><div class="row small" style="margin-bottom:8px"><b>${r.jobs.length} hidden opportunities</b><span class="muted">${r.restored ? `from your last hunt (${ago(r.at)}). Hunt again for fresh posts.` : `found just now`}</span><span class="grow"></span><button class="btn small ghost" id="hidClear">Clear</button></div>
+      ${st.length ? `<div class="chips" style="margin-bottom:10px">${st.map(([id, s]) => `<span class="chip ${s.ok ? "" : "bad"}" title="${esc(s.error || "")}">${esc(names[id] || id)}: ${s.ok ? s.count : "failed"}</span>`).join("")}</div>` : ""}
+      ${st.some(([, s]) => s.error) ? `<p class="small muted">${st.filter(([, s]) => s.error).map(([id, s]) => `${esc(names[id] || id)}: ${esc(s.error)}`).join(" · ")}</p>` : ""}
+      <div class="grid cols-3"><div class="field"><label>Minimum fit: <span id="hMinV">${h.minFit}</span></label><input type="range" min="0" max="90" step="5" value="${h.minFit}" id="hMin" style="--p:${(h.minFit / 90) * 100}%"></div><div class="field" style="grid-column:span 2"><label>Filter text</label><input type="search" id="hText" value="${esc(h.text)}" placeholder="e.g. explainer, $, remote"></div></div>
+      <div class="small muted" id="hCount"></div></div><div id="hList" style="margin-top:12px"></div>`;
+  },
+  bind: (el, r) => {
+    const h = S.ui.hid ||= hidDefaults();
+    const draw = () => { const t = (h.text || "").toLowerCase(); const js = r.jobs.filter((j) => (j.fit?.score ?? 0) >= h.minFit && (!t || `${j.title} ${j.company} ${j.description}`.toLowerCase().includes(t))); $("#hCount", el).textContent = `Showing ${Math.min(js.length, 100)} of ${js.length}`; $("#hList", el).innerHTML = js.length ? js.slice(0, 100).map(jobCardHTML).join("") : `<div class="card empty">Nothing matches. Try a lower minimum fit, a wider "posted within", or different words.</div>`; };
+    $("#hMin", el).addEventListener("input", (e) => { h.minFit = Number(e.target.value); $("#hMinV", el).textContent = e.target.value; draw(); });
+    $("#hText", el).addEventListener("input", (e) => { h.text = e.target.value; draw(); });
+    $("#hidClear", el).addEventListener("click", () => { delete S.results.hidden; S.ui.lastHidden = null; ls.set("lastHidden", null); refreshSlot("hidden"); });
+    draw();
+  },
+};
 
 view("jobs", "Jobs", (main, params) => {
   if (params.get("tab")) S.ui.jobsTab = params.get("tab");
   const f = S.ui.searchForm ||= searchDefaults();
   if (!S.results.jobs && S.ui.lastSearch) S.results.jobs = { ...S.ui.lastSearch, status: {}, dropped: {}, restored: true };
   const tab = S.ui.jobsTab;
-  main.innerHTML = `${pageHead("Jobs", "Currently open postings from many boards. Expired and old postings are dropped, duplicates are merged, and each job shows its type, pay, fit and red flags.")}
-  <div class="tabs" role="tablist"><button role="tab" aria-selected="${tab !== "saved"}" data-jt="results">Search</button><button role="tab" aria-selected="${tab === "saved"}" data-jt="saved">Saved (${S.savedJobs.items.length})</button></div>
-  ${tab === "saved" ? `<div id="savedList">${S.savedJobs.items.length ? S.savedJobs.items.map(jobCardHTML).join("") : '<div class="card empty">No saved jobs yet.</div>'}</div>` : `
+  main.innerHTML = `${pageHead("Jobs", "Currently open postings from many boards. Expired and old postings are dropped, the best matches are opened to confirm they are still live, and each job shows how it pays, what it pays, a seven-part fit score and red flags.")}
+  <div class="tabs" role="tablist"><button role="tab" aria-selected="${tab !== "saved" && tab !== "hidden"}" data-jt="results">Search</button><button role="tab" aria-selected="${tab === "hidden"}" data-jt="hidden">Hidden opportunities</button><button role="tab" aria-selected="${tab === "saved"}" data-jt="saved">Saved (${S.savedJobs.items.length})</button></div>
+  ${tab === "hidden" ? hiddenHTML() : tab === "saved" ? `<div id="savedList">${S.savedJobs.items.length ? S.savedJobs.items.map(jobCardHTML).join("") : '<div class="card empty">No saved jobs yet.</div>'}</div>` : `
   <form class="card" id="searchForm">
     <div class="grid cols-3">
       <div class="field" style="grid-column:span 2"><label>Search for <span class="hint">comma-separated; from your active focus</span></label><input type="text" name="queries" value="${esc(f.queries)}"></div>
@@ -1491,23 +1927,27 @@ view("jobs", "Jobs", (main, params) => {
     </div>
     <div class="row" style="margin-bottom:8px">
       <label class="check"><input type="checkbox" name="remoteOnly" ${f.remoteOnly ? "checked" : ""}>Remote only</label>
-      <label class="check" style="font-weight:500">Posted within <select name="maxAgeDays" style="width:auto;min-height:32px;margin-left:6px">${[3, 7, 14, 30, 60].map((d) => `<option value="${d}" ${+f.maxAgeDays === d ? "selected" : ""}>${d} days</option>`).join("")}</select></label>
+      <label class="check" title="Also searches “freelance …” and “contract …” versions of your searches, and keeps agency, studio and staffing-firm postings. Use the Posted by filter on the results to narrow to agencies."><input type="checkbox" name="gigs" ${f.gigs ? "checked" : ""}>Include agencies &amp; short-term gigs</label>
+      <label class="check posted-within">Posted within <select name="maxAgeDays" class="select-sm">${[3, 7, 14, 30, 60].map((d) => `<option value="${d}" ${+f.maxAgeDays === d ? "selected" : ""}>${d} days</option>`).join("")}</select></label>
     </div>
     <details><summary class="small" style="cursor:pointer">Types and sources</summary>
-      <div style="margin-top:10px"><label>Job types <span class="hint">none checked = all</span></label>${JOB_TYPES.filter((t) => t !== "Unspecified").map((t) => `<label class="check"><input type="checkbox" name="types" value="${t}" ${f.types.includes(t) ? "checked" : ""}>${t}</label>`).join("")}</div>
-      <div style="margin-top:8px"><label>Sources</label>${(S.status.sources || []).map((s) => `<label class="check" title="${esc(s.note)}"><input type="checkbox" name="sources" value="${s.id}" ${f.sources.includes(s.id) ? "checked" : ""} ${s.active ? "" : "disabled"}>${esc(s.name)}${s.active ? "" : ` <span class="hint">(${s.id === "web" ? "needs Claude" : "needs key"})</span>`}${s.id === "web" && s.active ? ' <span class="hint">(uses API credit)</span>' : ""}</label>`).join("")}</div>
+      <div style="margin-top:10px"><label>Job types <span class="hint">none checked = all</span></label><div class="checks">${JOB_TYPES.filter((t) => t !== "Unspecified").map((t) => `<label class="check"><input type="checkbox" name="types" value="${t}" ${f.types.includes(t) ? "checked" : ""}>${t}</label>`).join("")}</div></div>
+      <div style="margin-top:12px"><label>Sources</label><div class="checks wide">${(S.status.sources || []).map((s) => `<label class="check" title="${esc(s.note)}"><input type="checkbox" name="sources" value="${s.id}" ${f.sources.includes(s.id) ? "checked" : ""} ${s.active ? "" : "disabled"}>${esc(s.name)}${s.active ? "" : ` <span class="hint">(${s.id === "web" ? "needs Claude" : "needs key"})</span>`}${s.id === "web" && s.active ? ' <span class="hint">(uses API credit)</span>' : ""}</label>`).join("")}</div></div>
     </details>
     <div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Search</button><button class="btn ghost" type="button" id="resetSearch">Reset to focus</button></div>
   </form>
+  ${agencyPanelHTML(f)}
   <div style="margin-top:14px">${slotHTML("jobs")}</div>`}`;
 
   $$("[data-jt]", main).forEach((b) => b.addEventListener("click", () => { S.ui.jobsTab = b.dataset.jt; history.replaceState(null, "", "#/jobs"); rerender(); }));
   bindJobActions(main);
+  if (tab === "saved") recheckSaved();
+  if (tab === "hidden") { bindHidden(main); return; }
   const form = $("#searchForm");
   if (!form) return;
   form.addEventListener("change", () => {
     const fd = new FormData(form);
-    Object.assign(f, { queries: fd.get("queries"), location: fd.get("location"), remoteOnly: !!fd.get("remoteOnly"), maxAgeDays: fd.get("maxAgeDays"), types: fd.getAll("types"), sources: fd.getAll("sources") });
+    Object.assign(f, { queries: fd.get("queries"), location: fd.get("location"), remoteOnly: !!fd.get("remoteOnly"), gigs: !!fd.get("gigs"), maxAgeDays: fd.get("maxAgeDays"), types: fd.getAll("types"), sources: fd.getAll("sources") });
   });
   form.addEventListener("input", (e) => { if (e.target.name === "queries" || e.target.name === "location") f[e.target.name] = e.target.value; });
   form.addEventListener("submit", (e) => { e.preventDefault(); form.dispatchEvent(new Event("change")); if (!f.sources.length) return toast("Pick at least one source.", "bad"); runSearch(); });
@@ -1517,36 +1957,43 @@ view("jobs", "Jobs", (main, params) => {
 slots.jobs = {
   empty: () => `<div class="card empty">Search to see open jobs. Free sources work without any keys.</div>`,
   render: (r) => {
-    const fl = S.ui.jf ||= { type: "", remote: "", source: "", minFit: 0, within: 0, text: "", sort: "fit" };
+    const fl = S.ui.jf ||= jfDefaults();
     const srcs = [...new Set(r.jobs.map((j) => j.source))];
     const st = Object.entries(r.status || {});
     return `<div class="card">
-      <div class="row small" style="margin-bottom:8px"><b>${r.jobs.length} open jobs</b><span class="muted">${r.restored ? `from your last search (${ago(r.at)}). Search again for fresh results.` : `searched ${r.total ?? "?"} postings · dropped ${r.dropped?.stale || 0} old, ${r.dropped?.expired || 0} expired, ${r.dropped?.offTopic || 0} off-topic`}</span></div>
+      <div class="row small" style="margin-bottom:8px"><b>${r.jobs.length} open jobs</b><span class="muted">${r.restored ? `from your last search (${ago(r.at)}). Search again for fresh results.` : `searched ${r.total ?? "?"} postings · dropped ${r.dropped?.stale || 0} old, ${r.dropped?.expired || 0} expired, ${r.dropped?.closed || 0} closed, ${r.dropped?.offTopic || 0} off-topic`}</span></div>
+      ${r.restored ? (r.freshened === "checking" ? `<p class="small muted"><span class="spinner" style="display:inline-block;width:12px;height:12px;border-width:2px;vertical-align:-2px;margin-right:6px"></span>Opening these postings again to make sure they are still live…</p>` : r.freshened === "done" ? `<p class="small muted">Re-checked just now${r.closedRemoved ? `: removed ${r.closedRemoved} posting${r.closedRemoved > 1 ? "s" : ""} that closed since your last search` : ": the top matches are all still open"}.</p>` : "") : r.verified ? `<p class="small muted">The top ${r.verified} matches were opened just now to confirm they are still accepting applications${r.dropped?.closed ? `; ${r.dropped.closed} that had closed were removed` : ""}.</p>` : ""}
       ${st.length ? `<div class="chips" style="margin-bottom:10px">${st.map(([id, s]) => `<span class="chip ${s.ok ? "" : "bad"}" title="${esc(s.error || "")}">${esc((S.status.sources.find((x) => x.id === id) || {}).name || id)}: ${s.ok ? s.count : "failed"}</span>`).join("")}</div>` : ""}
       ${st.some(([, s]) => !s.ok) ? `<p class="small muted">Failed sources are usually temporary (site down or rate limit). Hover a red chip for the reason.</p>` : ""}
       <div class="grid cols-4" id="jobFilters">
         <div class="field"><label>Type</label><select data-f="type"><option value="">All types</option>${JOB_TYPES.map((t) => `<option ${fl.type === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
         <div class="field"><label>Remote</label><select data-f="remote"><option value="">Any</option><option value="remote" ${fl.remote === "remote" ? "selected" : ""}>Remote</option><option value="onsite" ${fl.remote === "onsite" ? "selected" : ""}>On-site / hybrid</option></select></div>
+        <div class="field"><label>Where <span class="hint">affects rates</span></label><select data-f="region">${[["", "Anywhere"], ["us", "US only"], ["abroad", "Abroad (incl. remote anywhere)"], ["global", "Remote, open to anywhere"], ["unknown", "Location unclear"]].map(([v, l]) => `<option value="${v}" ${fl.region === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="field"><label>Posted by</label><select data-f="employer">${[["", "Anyone"], ["agencies", "Agencies, studios & staffing"], ["agency", "Creative agencies / studios"], ["staffing", "Staffing & recruiters"], ["direct", "Direct employers"]].map(([v, l]) => `<option value="${v}" ${fl.employer === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="field"><label>Source</label><select data-f="source"><option value="">All sources</option>${srcs.map((s) => `<option ${fl.source === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></div>
         <div class="field"><label>Posted within</label><select data-f="within"><option value="0">Any</option>${[1, 3, 7, 14, 30].map((d) => `<option value="${d}" ${+fl.within === d ? "selected" : ""}>${d} day${d > 1 ? "s" : ""}</option>`).join("")}</select></div>
-        <div class="field"><label>Minimum fit: <span id="minFitV">${fl.minFit}</span></label><input type="range" min="0" max="90" step="5" value="${fl.minFit}" data-f="minFit" ></div>
+        <div class="field"><label>Minimum fit: <span id="minFitV">${fl.minFit}</span></label><input type="range" min="0" max="90" step="5" value="${fl.minFit}" data-f="minFit" style="--p:${(fl.minFit / 90) * 100}%"></div>
+        <div class="field"><label>Highest level to show</label><select data-f="maxLevel"><option value="any">Any level</option>${LEVELS.filter((l) => l.rank >= 1 && l.rank <= 5).map((l) => `<option value="${l.id}" ${fl.maxLevel === l.id ? "selected" : ""}>${{ entry: "Entry / junior only", mid: "Up to mid-level (hide senior+)", senior: "Up to senior (hide lead+)", lead: "Up to lead (hide directors+)", director: "Up to director (hide VP+)" }[l.id]}</option>`).join("")}</select></div>
+        <div class="field"><label>Level options</label><div><label class="check" style="margin:0 0 4px"><input type="checkbox" data-f="hideIntern" ${fl.hideIntern ? "checked" : ""}>Hide internships</label><label class="check" style="margin:0" title="Many postings never state a level. Untick to hide them."><input type="checkbox" data-f="showUnknown" ${fl.showUnknown ? "checked" : ""}>Include jobs that don't say</label></div></div>
         <div class="field"><label>Sort</label><select data-f="sort"><option value="fit">Best fit</option><option value="new" ${fl.sort === "new" ? "selected" : ""}>Newest</option></select></div>
-        <div class="field" style="grid-column:span 2"><label>Filter text</label><input type="search" data-f="text" value="${esc(fl.text)}" placeholder="e.g. Rive, games, NYC"></div>
+        <div class="field" style="grid-column:span 2"><label>Filter text</label><input type="search" data-f="text" value="${esc(fl.text)}" placeholder="${esc(fh("filter"))}"></div>
       </div>
-      <div class="row"><span class="small muted" id="shownCount"></span><span class="grow"></span><button class="btn small" id="verifyAll">Verify all shown</button></div>
+      <div class="row"><span class="small muted" id="shownCount"></span><span class="grow"></span><button class="btn small" id="verifyAll">Re-check all shown</button></div>
     </div><div id="jobList" style="margin-top:12px"></div>`;
   },
   bind: (el, r) => {
+    freshenOnce(r, "lastSearch", "jobs");
     const draw = () => {
       const js = filteredJobs(r.jobs);
-      $("#shownCount", el).textContent = `Showing ${Math.min(js.length, 100)} of ${js.length}`;
+      const hiddenByLevel = filteredJobs(r.jobs, { ignoreLevel: true }).length - js.length;
+      $("#shownCount", el).textContent = `Showing ${Math.min(js.length, 100)} of ${js.length}${hiddenByLevel > 0 ? ` · ${hiddenByLevel} hidden by seniority` : ""}`;
       $("#jobList", el).innerHTML = js.length ? js.slice(0, 100).map(jobCardHTML).join("") : `<div class="card empty">No jobs match these filters.</div>`;
     };
     const fl = S.ui.jf;
     $("#jobFilters", el).addEventListener("input", (e) => {
       const k = e.target.dataset.f;
       if (!k) return;
-      fl[k] = ["minFit", "within"].includes(k) ? Number(e.target.value) : e.target.value;
+      fl[k] = e.target.type === "checkbox" ? e.target.checked : ["minFit", "within"].includes(k) ? Number(e.target.value) : e.target.value;
       if (k === "minFit") $("#minFitV", el).textContent = e.target.value;
       draw();
     });
@@ -1564,7 +2011,7 @@ view("companies", "Companies", (main, params) => {
   if (params.get("c")) { S.ui.company = params.get("c"); S.ui.companyRole = params.get("role") || ""; }
   const cached = Object.values(S.companies || {}).sort((a, b) => new Date(b.fetchedAt) - new Date(a.fetchedAt));
   main.innerHTML = `${pageHead("Company check", "Before you apply: ratings from Glassdoor, Indeed and others (with links), how they treat contractors, pay, interview process, recent layoffs or news, and red flags. Claude searches the web; results are cached for 14 days.")}
-  ${S.status.ai?.webSearch === false ? `<div class="notice info" style="margin-bottom:14px"><div class="grow">Company check searches the web, which ${esc(S.status.ai.label)}'s API can't do. Switch the AI provider to Claude in Settings to use it. Earlier results still show below.</div><a class="btn small" href="#/settings">Settings</a></div>` : ""}
+  ${S.status.ai?.webSearch === false ? `<div class="notice info" style="margin-bottom:14px"><div class="grow">Company check needs web search. Pick a search provider (and add its key if it needs one) in Settings. Earlier results still show below.</div><a class="btn small" href="#/settings">Settings</a></div>` : ""}
   <div class="card"><div class="grid cols-3">
     <div class="field"><label>Company</label><input type="text" id="coName" value="${esc(S.ui.company || "")}" placeholder="e.g. Buck, Duolingo"></div>
     <div class="field"><label>Role <span class="hint">optional</span></label><input type="text" id="coRole" value="${esc(S.ui.companyRole || "")}"></div>
@@ -2112,7 +2559,7 @@ view("networking", "Networking", (main) => {
       ${outLead ? `<div class="notice info small" style="margin-bottom:10px"><div class="grow">Writing to your lead <b>${esc(outLead.name)}</b>. Their details are filled in below.</div><button class="btn small ghost" id="oClearLead">Clear</button></div>` : ""}
       <div class="grid cols-2"><div class="field"><label>Channel</label><select id="oChannel">${CHANNELS.map(([c]) => `<option ${o.channel === c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
       <div class="field"><label>Stage</label><select id="oStage">${["first contact", "follow-up (no reply)", "ask for a referral (after rapport)", "thank-you after a chat", "thank-you after interview", "check in with a recruiter"].map((s) => `<option ${o.stage === s ? "selected" : ""}>${s}</option>`).join("")}</select></div></div>
-      <div class="field"><label>Who</label><input type="text" id="oRecipient" value="${esc(o.recipient)}" placeholder="Sam Lee, Motion Lead at Duolingo"></div>
+      <div class="field"><label>Who</label><input type="text" id="oRecipient" value="${esc(o.recipient)}" placeholder="${esc(fh("recipient"))}"></div>
       <div class="field"><label>What you know about them <span class="hint">their work, a post, shared background</span></label><textarea id="oContext">${esc(o.context)}</textarea></div>
       <div class="field"><label>Your goal</label><input type="text" id="oGoal" value="${esc(o.goal)}" placeholder="a 15-minute chat about the team"></div>
       <div class="grid cols-2"><div class="field"><label>Company</label><input type="text" id="oCompany" value="${esc(o.company || S.ui.job.company)}"></div><div class="field"><label>Related job</label><input type="text" id="oJob" value="${esc(o.jobTitle || S.ui.job.title)}"></div></div>
@@ -2348,7 +2795,7 @@ slots.referral = {
       // The plan describes a kind of person ("the motion lead"); you fill in who it actually is.
       editLead(null, { company: S.ui.job.company || "", title: t.who, notes: [t.why, t.howToFind && `How to find: ${t.howToFind}`].filter(Boolean).join("\n"), source: "referral plan" });
     });
-    $("#refSave", el).addEventListener("click", () => saveDocument("referral", `Referral plan: ${S.ui.job.company || S.ui.job.title}`, r.data));
+    $("#refSave", el).addEventListener("click", () => saveOrUpdateDoc("referral", `Referral plan: ${S.ui.job.company || S.ui.job.title}`, r.data));
   },
 };
 
@@ -2380,25 +2827,49 @@ view("cover", "Cover Letters", (main) => {
   <div class="split"><div class="stack">
     <div class="card"><h2>Job</h2>${jobPickerHTML("cl", { compact: true })}${resumePickerHTML()}</div>
     <div class="card"><h2>Style</h2>
-      <div class="grid cols-2">
-        <div class="field"><label>Format</label><select data-co="format">${[["letter", "Classic letter"], ["email", "Email to a person"], ["portal", "Application text box"], ["dm", "Short DM"]].map(([v, l]) => `<option value="${v}" ${o.format === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="grid cols-2 tight">
+        <div class="field"><label>Format</label><select data-co="format">${[["letter", "Classic letter"], ["email", "Email to a person"], ["portal", "Application text box"], ["dm", "Short DM"], ["pitch", "Creative pitch (unconventional)"]].map(([v, l]) => `<option value="${v}" ${o.format === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="field"><label>Tone</label><select data-co="tone">${["warm and direct", "confident and concise", "enthusiastic but grounded", "formal", "playful (for studios with personality)"].map((t) => `<option ${o.tone === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
         <div class="field"><label>Length</label><select data-co="length">${["short (150-200 words)", "standard (250-350 words)", "long (400-450 words)"].map((t) => `<option ${o.length === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
         <div class="field"><label>To <span class="hint">optional</span></label><input type="text" data-co="recipient" value="${esc(o.recipient)}" placeholder="Sam Lee, Creative Director"></div>
       </div>
-      <div class="field"><label>Why this job? <span class="hint">your hook: a project of theirs, a connection, a reason</span></label><textarea data-co="hook" style="min-height:70px">${esc(o.hook)}</textarea></div>
+      <div class="field"><label>Why this job?<span class="hint block">Your hook: a project of theirs, a connection, a reason</span></label><textarea data-co="hook" style="min-height:70px">${esc(o.hook)}</textarea></div>
+      ${S.profile.interests?.length ? `<label>Weave in my interests <span class="hint">only where they honestly connect</span></label><div class="checks" style="margin-bottom:12px">${S.profile.interests.map((i) => `<label class="check"><input type="checkbox" data-ci="${esc(i.id)}" ${(o.interestIds || []).includes(i.id) ? "checked" : ""}>${esc(i.title)}</label>`).join("")}</div>` : `<p class="small muted"><a href="#/interests">Add interests</a> to weave your own story into letters.</p>`}
       <div class="field"><label>Anything else <span class="hint">optional</span></label><input type="text" data-co="notes" value="${esc(o.notes)}" placeholder="Mention I can start in January"></div>
-      <button class="btn primary" id="clRun"><span class="ai-dot"></span>Write cover letter</button></div>
+      <label class="check" style="margin-bottom:12px"><input type="checkbox" data-co-research ${o.research === false ? "" : "checked"}>Research the company's values and recent work first, and use it</label><p class="small muted" style="margin:-8px 0 12px 26px">A quick web search using the company name above. Results are saved for 14 days, and you can untick anything you don't want used.</p>
+      <div class="row"><button class="btn primary" id="clRun"><span class="ai-dot"></span>Write cover letter</button><button class="btn" id="clResearch">Research only</button></div></div>
+    ${slotHTML("brief")}
     ${saved.length ? `<div class="card"><h2>Saved letters</h2><ul class="list">${saved.map((d) => `<li class="row"><button class="btn ghost small grow" style="justify-content:flex-start" data-load="${esc(d.id)}">${esc(d.title)}</button><span class="small muted">${fmtDate(d.createdAt)}</span><button class="btn small ghost danger" data-del="${esc(d.id)}" aria-label="Delete">✕</button></li>`).join("")}</ul></div>` : ""}
   </div><div>${slotHTML("cover")}</div></div>`;
   bindJobPicker(main);
   bindResumePicker(main);
   main.addEventListener("input", (e) => { if (e.target.dataset.co) o[e.target.dataset.co] = e.target.value; });
-  main.addEventListener("change", (e) => { if (e.target.dataset.co) o[e.target.dataset.co] = e.target.value; });
-  $("#clRun").addEventListener("click", () => {
+  main.addEventListener("change", (e) => {
+    if (e.target.dataset.co) o[e.target.dataset.co] = e.target.value;
+    if (e.target.matches("[data-co-research]")) o.research = e.target.checked;
+    if (e.target.dataset.ci) { const set = new Set(o.interestIds || []); e.target.checked ? set.add(e.target.dataset.ci) : set.delete(e.target.dataset.ci); o.interestIds = [...set]; }
+  });
+  // Returns the research to use for this letter (cached per company), or null if skipped or unavailable.
+  const getBrief = async (force = false) => {
+    const company = (S.ui.job.company || "").trim();
+    if (!company) { toast("Add the company name first so I know who to research.", "bad"); return null; }
+    const have = S.results.brief;
+    if (!force && have?.data && String(have.data.company || "").toLowerCase().includes(company.toLowerCase().slice(0, 12))) return have.data;
+    S.ui.briefOff = [];
+    await runAI("brief", "companyBrief", { company, role: S.ui.job.title, refresh: force }, { label: `Researching ${company}'s values and recent work…`, expect: 60 });
+    return S.results.brief?.data?.hooks ? S.results.brief.data : null;
+  };
+  const withHooks = (b) => (b ? { ...b, hooks: (b.hooks || []).filter((_, i) => !(S.ui.briefOff || []).includes(i)) } : null);
+  $("#clResearch").addEventListener("click", () => getBrief(true));
+  $("#clRun").addEventListener("click", async () => {
     if (!hasJob()) return toast("Paste the job description first.", "bad");
     S.ui.coverDocId = null;
-    runAI("cover", "coverLetter", { resume: resumeForAI(pickedResume()), job: jobForAI(), options: { ...o } }, { label: "Writing your letter…", expect: 60 });
+    let brief = null;
+    if (o.research !== false && (S.ui.job.company || "").trim()) {
+      brief = await getBrief(false);
+      if (!brief) toast("Couldn't research the company, so the letter is written without it.", "bad");
+    }
+    runAI("cover", "coverLetter", { resume: resumeForAI(pickedResume()), job: jobForAI(), options: { ...o, company: withHooks(brief) } }, { label: "Writing your letter…", expect: 60 });
   });
   main.addEventListener("click", (e) => {
     const l = e.target.closest("[data-load]");
@@ -2414,6 +2885,46 @@ function letterText(d, withHeader = false) {
   return [...head, d.greeting, "", d.body, "", d.signoff].join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+const REVISE_CHIPS = {
+  "More personal": "Make it feel more personal: a concrete moment or detail only I would write, and cut anything any applicant could have said.",
+  "Less formal": "Make it less formal and more like how I actually talk.",
+  "Warmer": "Make the tone warmer and more human.",
+  "More confident": "Make it more confident; cut hedging and apologetic phrasing.",
+  "Stronger opening": "Rewrite the opening so it starts with something specific, not 'I'm applying' or a compliment.",
+  "More proof": "Replace claims with concrete proof from my resume: what I made, for whom, and what happened.",
+  "Shorter": "Cut it by about a quarter without losing the best parts.",
+  "Sound less like AI": "Remove anything that reads as AI-written or stock; vary the rhythm; use plainer words.",
+};
+function revisePanel(d) {
+  const rv = S.ui.rev ||= { note: "", facts: "", chips: [], answers: {} };
+  return `<hr><h4>Ask for a revision</h4>
+    <p class="small muted">Say what's wrong, and give it true details to make the letter yours. Everything you didn't criticize stays as it is.</p>
+    <div class="chips" id="revChips" role="group" aria-label="Quick critiques">${Object.keys(REVISE_CHIPS).map((c) => `<button type="button" class="chip ${rv.chips.includes(c) ? "good" : ""}" data-rc="${esc(c)}" aria-pressed="${rv.chips.includes(c)}">${esc(c)}</button>`).join("")}</div>
+    <div class="field" style="margin-top:10px"><label>What should change?<span class="hint block">Be blunt. "The second paragraph is bland." "I'd never say 'thrilled'." "Open with the logo reveal story."</span></label><textarea id="revNote" style="min-height:70px">${esc(rv.note)}</textarea></div>
+    <div class="field"><label>Details to work in<span class="hint block">True things only: a project, a person, a moment, why this company matters to you, something that happened.</span></label><textarea id="revFacts" style="min-height:70px">${esc(rv.facts)}</textarea></div>
+    <div class="row"><button class="btn primary" id="revRun"><span class="ai-dot"></span>Revise letter</button>
+      ${d.history?.length ? `<button class="btn small ghost" id="revUndo">Undo last revision</button>` : ""}</div>
+    ${slotHTML("revise")}
+    ${d.history?.length ? `<details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">Earlier versions (${d.history.length})</summary><ul class="list">${d.history.map((h, i) => `<li class="row" style="flex-wrap:nowrap"><span class="grow small"><b>${esc(h.note || "Earlier version")}</b> · ${esc(new Date(h.at).toLocaleTimeString(undefined, { timeStyle: "short" }))}<br><span class="muted">${esc(String(h.body).slice(0, 110))}…</span></span><button class="btn small ghost" data-restore="${i}">Restore</button></li>`).join("")}</ul></details>` : ""}`;
+}
+
+slots.revise = {
+  render: (r) => {
+    const d = r.data;
+    const rv = S.ui.rev || {};
+    return `<div class="notice good small" style="margin-top:10px"><div class="grow"><b>Revised.</b><ul class="plain">${(d.changes || []).map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div></div>
+      ${d.questionsForYou?.length ? `<h4 style="margin-top:12px">Questions that would make it more personal <span class="hint">answer any; they go into your next revision</span></h4>
+        ${d.questionsForYou.map((q, i) => `<div class="field"><label>${esc(q)}</label><textarea data-rq="${i}" style="min-height:52px">${esc(rv.answers?.[q] || "")}</textarea></div>`).join("")}` : ""}`;
+  },
+  bind: (el, r) => {
+    el.addEventListener("input", (e) => {
+      const i = e.target.dataset.rq;
+      if (i == null) return;
+      (S.ui.rev.answers ||= {})[r.data.questionsForYou[i]] = e.target.value;
+    });
+  },
+};
+
 slots.cover = {
   empty: () => `<div class="card empty">Your letter will appear here, fully editable.</div>`,
   render: (r) => {
@@ -2427,8 +2938,10 @@ slots.cover = {
       <div class="row"><button class="btn" id="clHuman"><span class="ai-dot"></span>Make it sound more like me</button><span class="grow"></span>
         <button class="btn small" id="clCopy">Copy</button><button class="btn small" id="clDocx">DOCX</button><button class="btn small" id="clTxt">TXT</button><button class="btn small" id="clPrint">Print / PDF</button><button class="btn small primary" id="clSave">${S.ui.coverDocId ? "Update saved" : "Save"}</button></div>
       ${slotHTML("humanize")}
+      ${revisePanel(d)}
       <hr><h4>Check it</h4><p class="small muted" id="clTellsMsg">${tells.length ? `Generic or AI-sounding: <b>${esc(tells.join(", "))}</b>. Rewrite those in your own words.` : "No stock phrases found."} Bracketed bits are placeholders to fill in.</p>
       <div class="out-block" id="clPreview">${highlightTells(d.body)}</div>
+      ${d.companyFacts?.length ? `<h4 style="margin-top:12px">Company facts used <span class="hint">verify these before sending</span></h4>${list(d.companyFacts)}` : ""}
       ${d.personalTouches?.length ? `<h4 style="margin-top:12px">Details from your profile <span class="hint">check these are right</span></h4>${list(d.personalTouches)}` : ""}
       ${d.placeholders?.length ? `<h4 style="margin-top:12px">Fill in</h4><div class="chips">${d.placeholders.map((p) => `<span class="chip">${esc(p)}</span>`).join("")}</div>` : ""}
     </div>`;
@@ -2458,10 +2971,69 @@ slots.cover = {
       const t = S.tracker.items.find((x) => x.company && x.company === S.ui.job.company && !x.coverId);
       if (t) { t.coverId = doc.id; save("tracker"); }
     });
+    const rv = S.ui.rev ||= { note: "", facts: "", chips: [], answers: {} };
+    const syncDoc = () => { const ex = S.documents.items.find((z) => z.id === S.ui.coverDocId); if (ex) { ex.data = clone(d); ex.editedAt = new Date().toISOString(); save("documents"); } };
+    const snapshot = (note) => ({ subject: d.subject, greeting: d.greeting, body: d.body, signoff: d.signoff, note, at: new Date().toISOString() });
+    const setLetter = (v) => { Object.assign(d, { subject: v.subject, greeting: v.greeting, body: v.body, signoff: v.signoff }); };
+    el.addEventListener("input", (e) => { if (e.target.id === "revNote") rv.note = e.target.value; if (e.target.id === "revFacts") rv.facts = e.target.value; });
+    el.addEventListener("click", (e) => {
+      const c = e.target.closest("[data-rc]");
+      if (c) { const k = c.dataset.rc; rv.chips = rv.chips.includes(k) ? rv.chips.filter((x) => x !== k) : [...rv.chips, k]; c.classList.toggle("good", rv.chips.includes(k)); c.setAttribute("aria-pressed", String(rv.chips.includes(k))); }
+      const rs = e.target.closest("[data-restore]");
+      if (rs) { const h = d.history[+rs.dataset.restore]; (d.history ||= []).push(snapshot("Before restoring")); setLetter(h); syncDoc(); refreshSlot("cover"); }
+      if (e.target.closest("#revUndo")) { const h = d.history.pop(); setLetter(h); syncDoc(); delete S.results.revise; refreshSlot("cover"); }
+    });
+    $("#revRun", el).addEventListener("click", () => {
+      const answered = Object.entries(rv.answers || {}).filter(([, a]) => a?.trim()).map(([q, a]) => `Q: ${q}\nA: ${a.trim()}`);
+      const instructions = [...rv.chips.map((c) => REVISE_CHIPS[c]), rv.note.trim()].filter(Boolean).join("\n");
+      const facts = [rv.facts.trim(), ...answered].filter(Boolean).join("\n\n");
+      if (!instructions && !facts) return toast("Say what should change, pick a quick critique, or add a detail to work in.", "bad");
+      const o = S.ui.coverOpts || {};
+      const brief = S.results.brief?.data && o.research !== false ? { ...S.results.brief.data, hooks: (S.results.brief.data.hooks || []).filter((_, i) => !(S.ui.briefOff || []).includes(i)) } : null;
+      const label = rv.chips.length || rv.note.trim() ? `Revision: ${[...rv.chips, rv.note.trim().slice(0, 40)].filter(Boolean).join(", ")}` : "Revision with new details";
+      runAI("revise", "reviseCover", { letter: { subject: d.subject, greeting: d.greeting, body: d.body, signoff: d.signoff }, instructions, facts, resume: resumeForAI(pickedResume()), job: jobForAI(), options: { ...o, company: brief } }, {
+        label: "Revising your letter…", expect: 45,
+        onDone: (x) => {
+          const n = x.data;
+          (d.history ||= []).push(snapshot(label));
+          Object.assign(d, { subject: n.subject || d.subject, greeting: n.greeting, body: n.body, signoff: n.signoff, personalTouches: n.personalTouches, companyFacts: n.companyFacts, placeholders: n.placeholders });
+          rv.note = ""; rv.facts = ""; rv.chips = []; rv.answers = {};
+          syncDoc();
+          refreshSlot("cover");
+        },
+      });
+    });
     $("#clHuman", el).addEventListener("click", () => runAI("humanize", "humanize", { text: d.body, purpose: `cover letter (${S.ui.coverOpts?.format || "letter"})` }, {
       label: "Rewriting in your voice…", expect: 30,
-      onDone: (x) => { d.previousBody = d.body; d.body = x.data.text; refreshSlot("cover"); },
+      onDone: (x) => { d.previousBody = d.body; d.body = x.data.text; const ex = S.documents.items.find((z) => z.id === S.ui.coverDocId); if (ex) { ex.data = clone(d); ex.editedAt = new Date().toISOString(); save("documents"); } refreshSlot("cover"); },
     }));
+  },
+};
+slots.brief = {
+  render: (r) => {
+    const d = r.data;
+    if (!d || d.raw) return `<div class="notice warn small" style="margin-top:12px">Couldn't read the research results. Try again, or write the letter without it.</div>`;
+    const off = S.ui.briefOff || [];
+    const link = (u) => (/^https?:\/\//.test(u || "") ? ` <a href="${esc(u)}" target="_blank" rel="noopener" class="small">source</a>` : "");
+    return `<div class="card" style="margin-top:14px"><div class="card-head"><h2>${esc(d.company)}: what I found</h2><span class="spacer"></span>${r.cached ? `<span class="badge">saved ${esc(fmtDate(r.fetchedAt))}</span>` : ""}<button class="btn small ghost" id="briefRefresh">Refresh</button></div>
+      <p>${esc(d.whatTheyDo)}</p>
+      ${d.mission && !/^not found/i.test(d.mission) ? `<h4>Mission</h4><p class="small">${esc(d.mission)}</p>` : ""}
+      ${d.values?.length ? `<h4>Values they state</h4><ul class="list">${d.values.map((v) => `<li><b>${esc(v.value)}</b><div class="small muted">${esc(v.evidence)}${link(v.source)}</div></li>`).join("")}</ul>` : `<p class="small muted">No stated values found.</p>`}
+      ${d.recentWork?.length ? `<h4>Recent work</h4>${list(d.recentWork)}` : ""}
+      ${d.tone ? `<h4>How they sound</h4><p class="small">${esc(d.tone)}</p>` : ""}
+      ${d.hooks?.length ? `<h4>Things the letter can reference <span class="hint">uncheck any you don't want</span></h4><div class="stack" style="gap:6px">${d.hooks.map((h, i) => `<label class="check" style="align-items:flex-start"><input type="checkbox" data-hook="${i}" ${off.includes(i) ? "" : "checked"}><span><b>${esc(h.angle)}</b>: ${esc(h.detail)}${link(h.source)}</span></label>`).join("")}</div>` : ""}
+      ${d.caution?.length ? `<h4>Be careful</h4>${list(d.caution)}` : ""}
+      <p class="small muted" style="margin-top:8px">${esc(d.confidence || "")}${r.sources?.length ? ` · ${r.sources.length} page${r.sources.length === 1 ? "" : "s"} read` : ""}</p></div>`;
+  },
+  bind: (el) => {
+    $("#briefRefresh", el)?.addEventListener("click", () => { S.ui.briefOff = []; runAI("brief", "companyBrief", { company: S.ui.job.company || S.results.brief?.data?.company, role: S.ui.job.title, refresh: true }, { label: "Researching again…", expect: 60 }); });
+    el.addEventListener("change", (e) => {
+      const i = e.target.dataset.hook;
+      if (i == null) return;
+      const off = new Set(S.ui.briefOff || []);
+      e.target.checked ? off.delete(+i) : off.add(+i);
+      S.ui.briefOff = [...off];
+    });
   },
 };
 slots.humanize = {
@@ -2499,7 +3071,7 @@ slots.interview = {
     $("#ivNotes", el).addEventListener("input", (e) => (r.data.myNotes = e.target.value));
     $("#ivCopy", el).addEventListener("click", () => copyText($("#ivSheet", el).innerText));
     $("#ivPrint", el).addEventListener("click", () => printHTML(`<div class="letter">${esc($("#ivSheet", el).innerText)}</div>`));
-    $("#ivSave", el).addEventListener("click", () => saveDocument("interview", `Interview prep: ${S.ui.job.title} @ ${S.ui.job.company}`, { ...r.data, editedText: $("#ivSheet", el).innerText }));
+    $("#ivSave", el).addEventListener("click", () => saveOrUpdateDoc("interview", `Interview prep: ${S.ui.job.title} @ ${S.ui.job.company}`, { ...r.data, editedText: $("#ivSheet", el).innerText }));
   },
 };
 
@@ -2696,6 +3268,170 @@ view("tracker", "Tracker", (main) => {
 });
 
 // ================= Settings =================
+// ================= Library: everything generated, kept between sessions =================
+const DOC_TYPES = {
+  evaluation: { label: "Evaluation", view: "evaluate", key: "evaluate" },
+  tailor: { label: "Tailored resume", view: "evaluate", key: "tailor" },
+  cover: { label: "Cover letter", view: "cover", key: "cover" },
+  interview: { label: "Interview prep", view: "interview", key: "interview" },
+  referral: { label: "Networking plan", view: "networking", key: "referral" },
+  outreach: { label: "Outreach", view: "networking", key: "outreach" },
+  company: { label: "Company check", view: "companies", key: "company" },
+  angles: { label: "Interest angles", view: "interests", key: "angles" },
+  brief: { label: "Company brief", view: "cover", key: "brief" },
+};
+// AI task -> what it is filed as. Anything not listed here is not archived.
+const ARCHIVE_TASKS = { evaluate: "evaluation", tailor: "tailor", coverLetter: "cover", interviewPrep: "interview", referralPlan: "referral", outreach: "outreach", companyResearch: "company", interestAngles: "angles", companyBrief: "brief" };
+const docJobLabel = (j) => [j?.title, j?.company].filter(Boolean).join(" @ ");
+
+function docTitle(type, job, r, body) {
+  const j = docJobLabel(job);
+  if (type === "evaluation") return `Evaluation: ${j || "job"}`;
+  if (type === "tailor") return `Tailored: ${S.ui.tailorBase?.resumeName || "resume"} → ${job.company || job.title || "job"}`;
+  if (type === "cover") return j || "Cover letter";
+  if (type === "interview") return `Interview prep: ${j || "job"}`;
+  if (type === "referral") return `Networking plan: ${job.company || job.title || "job"}`;
+  if (type === "outreach") return `Outreach: ${body?.options?.channel || "messages"}${job.company ? ` · ${job.company}` : ""}`;
+  if (type === "company") return `Company check: ${r.data?.company || body?.company || ""}`;
+  if (type === "brief") return `Company brief: ${r.data?.company || body?.company || ""}`;
+  return `Interest angles: ${j || "job"}`;
+}
+
+// Called after every successful AI run. Keeps a copy so nothing is lost when the app closes.
+function archiveResult(task, r, body) {
+  const type = ARCHIVE_TASKS[task];
+  if (!type || !r?.data || r.cached) return;
+  const isCompany = type === "company" || type === "brief";
+  const jobFull = isCompany ? { title: body?.role || "", company: body?.company || r.data.company || "" } : clone(S.ui.job);
+  const doc = {
+    id: uid(), type, auto: true, createdAt: new Date().toISOString(),
+    title: docTitle(type, jobFull, r, body),
+    job: { title: jobFull.title || "", company: jobFull.company || "" },
+    jobInput: isCompany ? null : { ...jobFull, description: String(jobFull.description || "").slice(0, 12000) },
+    data: clone(r.data),
+    extra: clone({ formatReport: r.formatReport, sources: r.sources, fetchedAt: r.fetchedAt, model: r.model }),
+    meta: type === "tailor" ? { base: clone(S.ui.tailorBase) } : type === "outreach" ? { channel: S.ui.outreachChannel } : null,
+  };
+  S.documents.items.unshift(doc);
+  (S.ui.docIds ||= {})[type] = doc.id;
+  if (type === "cover") S.ui.coverDocId = doc.id;
+  save("documents");
+}
+
+// Saves the user's edits onto the auto-archived copy instead of making a duplicate.
+function saveOrUpdateDoc(type, title, data) {
+  const ex = S.documents.items.find((x) => x.id === S.ui.docIds?.[type]);
+  if (ex) { ex.data = data; ex.editedAt = new Date().toISOString(); save("documents"); toast("Saved your edits in the Library"); return ex; }
+  const doc = saveDocument(type, title, data);
+  (S.ui.docIds ||= {})[type] = doc.id;
+  return doc;
+}
+
+function openDocument(doc) {
+  const spec = DOC_TYPES[doc.type];
+  if (!spec) return toast("Don't know how to open this one.", "bad");
+  if (doc.jobInput) { Object.assign(S.ui.job, doc.jobInput); saveJob(); }
+  S.results[spec.key] = { data: clone(doc.data), ...clone(doc.extra || {}) };
+  delete S.errors[spec.key];
+  (S.ui.docIds ||= {})[doc.type] = doc.id;
+  if (doc.type === "cover") S.ui.coverDocId = doc.id;
+  if (doc.type === "tailor" && doc.meta?.base) { S.ui.tailorBase = clone(doc.meta.base); S.ui.tailorChanges = computeChanges(doc.meta.base.original, doc.data.resume); }
+  if (doc.type === "outreach" && doc.meta?.channel) S.ui.outreachChannel = doc.meta.channel;
+  go(spec.view);
+}
+
+function docDownload(doc) {
+  const base = fileSafe(doc.title);
+  if (doc.type === "cover" && doc.data?.body) return download(`${base}.txt`, letterText(doc.data, true));
+  download(`${base}.json`, JSON.stringify({ type: doc.type, title: doc.title, createdAt: doc.createdAt, job: doc.job, data: doc.data }, null, 2), "application/json");
+}
+
+view("library", "Library", (main) => {
+  const st = S.ui.lib ||= { q: "", type: "all", sel: [] };
+  const items = S.documents.items;
+  const kb = (o) => Math.max(1, Math.round(JSON.stringify(o).length / 1024));
+  const total = Math.round(JSON.stringify(items).length / 1024);
+  const counts = {};
+  items.forEach((d) => (counts[d.type] = (counts[d.type] || 0) + 1));
+  main.innerHTML = `${pageHead("Library", "Everything Claude generates is kept here automatically, so it's still here next time you open the app. Open anything to keep working on it, or delete what you don't need.")}
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">
+      <input type="search" id="libQ" placeholder="Search by title, company or role" value="${esc(st.q)}" aria-label="Search the library" style="max-width:320px">
+      <span class="spacer"></span>
+      <span class="small muted" id="libStat">${items.length} item${items.length === 1 ? "" : "s"} · ${total >= 1024 ? `${(total / 1024).toFixed(1)} MB` : `${total} KB`}</span>
+    </div>
+    <div class="chips" id="libTypes" style="margin-bottom:10px"><button class="chip ${st.type === "all" ? "good" : ""}" data-lt="all">All (${items.length})</button>${Object.entries(DOC_TYPES).filter(([k]) => counts[k]).map(([k, v]) => `<button class="chip ${st.type === k ? "good" : ""}" data-lt="${k}">${v.label} (${counts[k]})</button>`).join("")}</div>
+    <div class="row" id="libBar" style="margin-bottom:6px"><label class="check"><input type="checkbox" id="libAll">Select all shown</label><span class="spacer"></span><button class="btn small danger" id="libDelSel" disabled>Delete selected</button></div>
+    <div id="libList"></div>
+  </div>`;
+  const shown = () => {
+    const q = st.q.trim().toLowerCase();
+    return items.filter((d) => (st.type === "all" || d.type === st.type) && (!q || `${d.title} ${d.job?.company || ""} ${d.job?.title || ""} ${DOC_TYPES[d.type]?.label || ""}`.toLowerCase().includes(q)));
+  };
+  const drawList = () => {
+    const list = shown();
+    st.sel = st.sel.filter((id) => items.some((d) => d.id === id));
+    $("#libList", main).innerHTML = list.length ? `<ul class="list">${list.map((d) => `<li class="row" style="flex-wrap:nowrap;align-items:center">
+      <input type="checkbox" data-lsel="${esc(d.id)}" ${st.sel.includes(d.id) ? "checked" : ""} aria-label="Select ${esc(d.title)}">
+      <span class="badge">${esc(DOC_TYPES[d.type]?.label || d.type)}</span>
+      <button class="btn ghost small grow" style="justify-content:flex-start;text-align:left;white-space:normal" data-lopen="${esc(d.id)}">${esc(d.title)}</button>
+      <span class="small muted" style="white-space:nowrap">${esc(new Date(d.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))} · ${kb(d)} KB${d.editedAt ? " · edited" : ""}</span>
+      <button class="btn small ghost" data-ldl="${esc(d.id)}" title="Download">Download</button>
+      <button class="btn small ghost danger" data-ldel="${esc(d.id)}">Delete</button></li>`).join("")}</ul>`
+      : `<p class="muted small">${items.length ? "Nothing matches that search." : "Nothing here yet. Evaluations, tailored resumes, cover letters, interview prep, networking plans and company checks will show up here as you make them."}</p>`;
+    $("#libDelSel", main).disabled = !st.sel.length;
+    $("#libDelSel", main).textContent = st.sel.length ? `Delete selected (${st.sel.length})` : "Delete selected";
+    const all = $("#libAll", main);
+    all.checked = list.length > 0 && list.every((d) => st.sel.includes(d.id));
+    $("#libBar", main).hidden = !items.length;
+  };
+  const remove = (ids, what) => {
+    if (!ids.length || !confirm(`Delete ${what}? This can't be undone.`)) return;
+    S.documents.items = S.documents.items.filter((d) => !ids.includes(d.id));
+    for (const [t, id] of Object.entries(S.ui.docIds || {})) if (ids.includes(id)) delete S.ui.docIds[t];
+    if (ids.includes(S.ui.coverDocId)) S.ui.coverDocId = null;
+    st.sel = st.sel.filter((id) => !ids.includes(id));
+    save("documents");
+    rerender();
+  };
+  drawList();
+  main.addEventListener("input", (e) => { if (e.target.id === "libQ") { st.q = e.target.value; drawList(); } });
+  main.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.dataset.lsel) { st.sel = t.checked ? [...new Set([...st.sel, t.dataset.lsel])] : st.sel.filter((id) => id !== t.dataset.lsel); drawList(); }
+    if (t.id === "libAll") { const ids = shown().map((d) => d.id); st.sel = t.checked ? [...new Set([...st.sel, ...ids])] : st.sel.filter((id) => !ids.includes(id)); drawList(); }
+  });
+  main.addEventListener("click", (e) => {
+    const t = e.target;
+    const lt = t.closest("[data-lt]");
+    if (lt) { st.type = lt.dataset.lt; rerender(); return; }
+    const op = t.closest("[data-lopen]");
+    if (op) return openDocument(items.find((d) => d.id === op.dataset.lopen));
+    const dl = t.closest("[data-ldl]");
+    if (dl) return docDownload(items.find((d) => d.id === dl.dataset.ldl));
+    const de = t.closest("[data-ldel]");
+    if (de) { const d = items.find((x) => x.id === de.dataset.ldel); return remove([d.id], `“${d.title}”`); }
+    if (t.closest("#libDelSel")) remove([...st.sel], `${st.sel.length} item${st.sel.length === 1 ? "" : "s"}`);
+  });
+});
+
+// Settings block for a local AI server (Ollama, LM Studio, llama.cpp, Jan). One place for its guide, presets and connection test.
+function localAiHTML(pv, s, keyField) {
+  return `<div data-prov="${pv.id}" ${s.aiProvider === pv.id ? "" : "hidden"}>
+    <p class="small muted" style="margin-top:0">Run an AI on your own computer with a free program like <b>Ollama</b> or <b>LM Studio</b>. Those programs offer a small local server, so this is still an “API”, but it runs on your machine: no account, no key, no cost per use, and your resume never leaves the computer.</p>
+    <details style="margin-bottom:10px"><summary class="small" style="cursor:pointer"><b>Just installed Ollama? Do this</b></summary>
+      <ol class="steps small"><li>Make sure Ollama is running (its llama icon is in your system tray). It starts a local server on its own.</li>
+        <li>Download a model. Open Command Prompt or PowerShell and run <code class="mono">ollama pull llama3.1:8b</code> (about 5 GB; needs roughly 8 GB of free memory). On a weaker computer try <code class="mono">llama3.2:3b</code>, but expect weaker results.</li>
+        <li>Back here: press <b>Ollama</b> below, then <b>Test connection &amp; find models</b>, then <b>Save settings</b>.</li></ol></details>
+    <div class="row" style="margin-bottom:8px"><span class="small muted">Quick fill:</span><button type="button" class="btn small" data-preset="http://localhost:11434/v1">Ollama</button><button type="button" class="btn small" data-preset="http://localhost:1234/v1">LM Studio</button><button type="button" class="btn small" data-preset="http://localhost:8080/v1">llama.cpp</button><button type="button" class="btn small" data-preset="http://localhost:1337/v1">Jan</button></div>
+    <div class="field"><label>Server address</label><input type="text" name="localBaseUrl" value="${esc(s.localBaseUrl)}" placeholder="http://localhost:11434/v1"></div>
+    <div class="field"><label>Model</label><div class="row" style="flex-wrap:nowrap"><input type="text" name="localModel" value="${esc(s.localModel)}" list="localmodels" placeholder="llama3.1:8b" style="max-width:320px"><datalist id="localmodels"></datalist><button type="button" class="btn small" id="localTest">Test connection &amp; find models</button></div><div id="localStatus" class="small" style="margin-top:6px" role="status"></div></div>
+    ${keyField("localApiKey", "Key <span class='hint'>only if your server asks for one</span>", "")}
+    <div class="notice warn small"><div class="grow"><b>What to expect.</b> Small local models are slower and less careful than Claude. For evaluation and tailoring, use a 7B+ model (for example Llama 3.1 8B or Qwen 2.5 7B, or bigger). With <b>Ollama</b>, Career Copilot makes the model follow the exact answer format and sets the context size itself. With <b>LM Studio</b> and others, raise the model's <b>context length</b> to 16k or more.</div></div>
+    <div class="notice info small"><div class="grow">Local models can't browse, so <b>Company check</b>, the <b>AI web search</b> job source and the <b>AI web hunt</b> use the search provider below, then your local model reads the results. They work with no key (DuckDuckGo).</div></div>
+  </div>`;
+}
+
 view("settings", "Settings", async (main) => {
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}<div class="loading"><div class="spinner"></div>Loading…</div>`;
   let s;
@@ -2706,8 +3442,8 @@ view("settings", "Settings", async (main) => {
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}
   <form id="setForm" class="stack" autocomplete="off">
     <div class="card"><h2>AI provider</h2>
-      <p class="small muted">Used for evaluation, tailoring, resume structuring, cover letters, outreach, lead assessment, networking plans and interview prep. Billed to your own account with that provider.</p>
-      <div class="seg" role="radiogroup" aria-label="AI provider" style="margin-bottom:12px">${[["claude", "Claude (Anthropic)"], ["deepseek", "DeepSeek"], ["local", "Local AI (this computer)"]].map(([v, l]) => `<label><input type="radio" name="aiProvider" value="${v}" ${(s.aiProvider || "claude") === v ? "checked" : ""}>${l}</label>`).join("")}</div>
+      <p class="small muted">Used for evaluation, tailoring, resume structuring, cover letters, outreach, referral plans and interview prep. Billed to your own account with that provider.</p>
+      <div class="field"><label for="aiProv">Provider</label><select name="aiProvider" id="aiProv" style="max-width:360px">${(S.status.providers || []).map((pv) => `<option value="${pv.id}" ${(s.aiProvider || "claude") === pv.id ? "selected" : ""}>${esc(pv.label)}</option>`).join("")}</select><div class="hint">Pick the AI you have a key for. Switch any time; each provider remembers its own key.</div></div>
       <div data-prov="claude" ${(s.aiProvider || "claude") === "claude" ? "" : "hidden"}>
         ${keyField("anthropicApiKey", "Anthropic API key", "", "https://console.anthropic.com/settings/keys")}
         <div class="field"><label>Model</label><input type="text" name="model" value="${esc(s.model)}" list="models" style="max-width:320px"><datalist id="models"><option value="claude-opus-5-5"><option value="claude-sonnet-5-5"><option value="claude-haiku-5-5"></datalist><div class="hint">Default claude-opus-5-5 (best writing and judgment). Sonnet is cheaper and faster.</div></div>
@@ -2715,23 +3451,17 @@ view("settings", "Settings", async (main) => {
         <div class="hint">On by default. If the model declines a request, Anthropic retries it on a fallback model so you still get an answer. Turn off to only ever use the model above.</div>
         <p class="small muted" style="margin-top:8px">Claude can search the web, so Company check and the AI web job search work with it.</p>
       </div>
-      <div data-prov="local" ${s.aiProvider === "local" ? "" : "hidden"}>
-        <p class="small muted" style="margin-top:0">Run an AI on your own computer with a free program like <b>Ollama</b> or <b>LM Studio</b>. Those programs offer a small local server, so this is still an “API”, but it runs on your machine: no account, no key, no cost per use, and your resume never leaves the computer.</p>
-        <details style="margin-bottom:10px"><summary class="small" style="cursor:pointer"><b>Just installed Ollama? Do this</b></summary>
-          <ol class="steps small"><li>Make sure Ollama is running (its llama icon is in your system tray). It starts a local server on its own.</li>
-            <li>Download a model. Open Command Prompt or PowerShell and run <code class="mono">ollama pull llama3.1:8b</code> (about 5 GB; needs roughly 8 GB of free memory). On a weaker computer try <code class="mono">llama3.2:3b</code>, but expect weaker results.</li>
-            <li>Back here: press <b>Ollama</b> below, then <b>Test connection &amp; find models</b>, then <b>Save settings</b>.</li></ol></details>
-        <div class="row" style="margin-bottom:8px"><span class="small muted">Quick fill:</span><button type="button" class="btn small" data-preset="http://localhost:11434/v1">Ollama</button><button type="button" class="btn small" data-preset="http://localhost:1234/v1">LM Studio</button><button type="button" class="btn small" data-preset="http://localhost:8080/v1">llama.cpp</button><button type="button" class="btn small" data-preset="http://localhost:1337/v1">Jan</button></div>
-        <div class="field"><label>Server address</label><input type="text" name="localBaseUrl" value="${esc(s.localBaseUrl)}" placeholder="http://localhost:11434/v1"></div>
-        <div class="field"><label>Model</label><div class="row" style="flex-wrap:nowrap"><input type="text" name="localModel" value="${esc(s.localModel)}" list="localmodels" placeholder="llama3.1:8b" style="max-width:320px"><datalist id="localmodels"></datalist><button type="button" class="btn small" id="localTest">Test connection &amp; find models</button></div><div id="localStatus" class="small" style="margin-top:6px" role="status"></div></div>
-        ${keyField("localApiKey", "Key <span class='hint'>only if your server asks for one</span>", "")}
-        <div class="notice warn small"><div class="grow"><b>What to expect.</b> Small local models are slower and less careful than Claude. For evaluation and tailoring, use a 7B+ model (for example Llama 3.1 8B, Qwen 2.5 7B or bigger) . With <b>Ollama</b>, Career Copilot makes the model follow the exact answer format and sets the context size itself. With <b>LM Studio</b> and others, raise the model's <b>context length</b> to 16k or more. Company check and AI web job search need web search, so they only work with Claude.</div></div>
-      </div>
-      <div data-prov="deepseek" ${s.aiProvider === "deepseek" ? "" : "hidden"}>
-        ${keyField("deepseekApiKey", "DeepSeek API key", "", "https://platform.deepseek.com/api_keys")}
-        <div class="field"><label>Model</label><input type="text" name="deepseekModel" value="${esc(s.deepseekModel)}" list="dsmodels" style="max-width:320px"><datalist id="dsmodels"><option value="deepseek-v4-flash"></datalist><div class="hint">Default deepseek-v4-flash. If DeepSeek renames its models, put the new name here.</div></div>
-        <div class="notice info small"><div class="grow">DeepSeek's API has no web search, so <b>Company check</b> and the <b>AI web search</b> job source are off while DeepSeek is selected. Everything else works. Note: per DeepSeek's privacy policy, what you send (your resume, job text) is processed and stored on servers in China.</div></div>
-      </div>
+      ${(S.status.providers || []).filter((pv) => pv.id !== "claude").map((pv) => pv.local ? localAiHTML(pv, s, keyField) : `<div data-prov="${pv.id}" ${s.aiProvider === pv.id ? "" : "hidden"}>
+        ${keyField(`${pv.id}ApiKey`, `${pv.label} API key${pv.custom ? " (optional for local models)" : ""}`, "", pv.help)}
+        ${pv.custom ? `<div class="field"><label>Base URL</label><input type="text" name="customBaseUrl" value="${esc(s.customBaseUrl)}" placeholder="http://localhost:11434/v1" style="max-width:420px"></div>` : ""}
+        <div class="field"><label>Model</label><input type="text" name="${pv.id}Model" value="${esc(s[`${pv.id}Model`])}" placeholder="${pv.custom ? "e.g. llama3.1" : esc(pv.model)}" style="max-width:320px"><div class="hint">${pv.model ? `Default ${esc(pv.model)}. If the provider renames models, put the new name here.` : "Required. The model name your endpoint serves."}</div></div>
+        <div class="notice info small"><div class="grow">${esc(pv.label)} has no built-in web search, so <b>Company check</b>, the <b>AI web search</b> job source and the <b>AI web hunt</b> use the search provider below, then ${esc(pv.label)} reads the results. They work with no key (DuckDuckGo).${pv.note ? ` ${esc(pv.note)}` : ""}</div></div>
+      </div>`).join("")}
+    </div>
+    <div class="card"><h2>Web search for DeepSeek and other AIs <span class="hint">Claude searches on its own and doesn't need this</span></h2>
+      <p class="small muted" style="margin-top:0">Company check, the AI web search source and the AI web hunt need live web results. For any AI other than Claude, the app runs the search itself and your AI reads and summarises what comes back. A cheap model is enough for this.</p>
+      <div class="field"><label for="searchProv">Search provider</label><select name="searchProvider" id="searchProv" style="max-width:360px">${(S.status.searchProviders || []).map((p) => `<option value="${p.id}" ${(s.searchProvider || "duckduckgo") === p.id ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
+      ${(S.status.searchProviders || []).map((p) => `<div data-sprov="${p.id}" ${(s.searchProvider || "duckduckgo") === p.id ? "" : "hidden"}>${p.keyed ? keyField(p.keyField, `${p.label} key`, esc(p.note), p.help) : `<div class="hint">${esc(p.note)}</div>`}</div>`).join("")}
     </div>
     <div class="card"><h2>Job search keys <span class="hint">all optional, all free tiers</span></h2>
       <div class="grid cols-2">
@@ -2754,8 +3484,11 @@ view("settings", "Settings", async (main) => {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), deepseekModel: fd.get("deepseekModel"), localBaseUrl: fd.get("localBaseUrl"), localModel: fd.get("localModel"), useFallbacks: !!fd.get("useFallbacks"), adzunaAppId: fd.get("adzunaAppId"), adzunaCountry: fd.get("adzunaCountry"), usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
-    for (const k of ["anthropicApiKey", "deepseekApiKey", "localApiKey", "adzunaAppKey", "rapidApiKey", "usajobsKey"]) if (fd.get(k)) body[k] = fd.get(k);
+    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), adzunaAppId: fd.get("adzunaAppId"), adzunaCountry: fd.get("adzunaCountry"), searchProvider: fd.get("searchProvider") || undefined, usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
+    const compat = (S.status.providers || []).filter((pv) => pv.id !== "claude");
+    for (const pv of compat) { const m = fd.get(`${pv.id}Model`); if (m !== null) body[`${pv.id}Model`] = m; }
+    for (const id of ["custom", "local"]) if (fd.get(`${id}BaseUrl`) !== null) body[`${id}BaseUrl`] = fd.get(`${id}BaseUrl`);
+    for (const k of ["anthropicApiKey", ...compat.map((pv) => `${pv.id}ApiKey`), "adzunaAppKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey"]) if (fd.get(k)) body[k] = fd.get(k);
     try {
       await api("PUT", "/api/state/settings", body);
       await refreshStatus();
@@ -2788,13 +3521,14 @@ view("settings", "Settings", async (main) => {
   });
   main.addEventListener("change", (e) => {
     if (e.target.name === "theme") { ls.set("theme", e.target.value); applyTheme(); }
+    if (e.target.name === "searchProvider") $$("[data-sprov]", main).forEach((el) => (el.hidden = el.dataset.sprov !== e.target.value));
     if (e.target.name === "aiProvider") $$("[data-prov]", main).forEach((el) => (el.hidden = el.dataset.prov !== e.target.value));
   });
 });
 
 // ================= Boot =================
 function applyTheme() {
-  const t = ls.get("theme", "system");
+  const t = ls.get("theme", "dark");
   if (t === "system") document.documentElement.removeAttribute("data-theme");
   else document.documentElement.dataset.theme = t;
 }
@@ -2803,24 +3537,25 @@ const isDark = () => document.documentElement.dataset.theme === "dark" || (!docu
 async function boot() {
   applyTheme();
   $("#themeBtn").addEventListener("click", () => { ls.set("theme", isDark() ? "light" : "dark"); applyTheme(); });
+  if (ls.get("navHidden", false)) document.body.classList.add("nav-hidden");
   $("#menuBtn").addEventListener("click", () => {
+    if (matchMedia("(min-width: 861px)").matches) { const h = document.body.classList.toggle("nav-hidden"); ls.set("navHidden", h); $("#menuBtn").setAttribute("aria-expanded", String(!h)); return; }
     const open = !$("#sidebar").classList.contains("open");
     $("#sidebar").classList.toggle("open", open);
     $("#scrim").hidden = !open;
     $("#menuBtn").setAttribute("aria-expanded", String(open));
   });
   $("#scrim").addEventListener("click", closeMenu);
-  $("#focusBtn").addEventListener("click", (e) => { e.stopPropagation(); setFocusMenu($("#focusMenu").hidden); });
-  $("#focusMenu").addEventListener("click", (e) => {
-    const it = e.target.closest(".menu-item");
-    if (!it) return;
-    setFocusMenu(false);
-    if (it.dataset.focus) return it.dataset.focus === activeFocus().id ? undefined : switchFocus(it.dataset.focus);
-    if ("focusAdd" in it.dataset) addRelatedFieldDialog();
-    if ("focusEdit" in it.dataset) go("profile");
+  $("#focusPill").addEventListener("change", (e) => {
+    if (e.target.value === "__suggest") { S.ui.openSuggest = true; e.target.value = activeFocus().id; if (location.hash === "#/profile") rerender(); else location.hash = "#/profile"; return; }
+    S.profile.activeFocusId = e.target.value;
+    save("profile");
+    S.ui.searchForm = null;
+    S.ui.jf = null;
+    S.ui.hid = null;
+    toast(`Focus: ${activeFocus().label}. Job search, ATS keywords and examples now follow it.`);
+    rerender();
   });
-  document.addEventListener("click", (e) => { if (!e.target.closest(".focus-wrap")) setFocusMenu(false); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { setFocusMenu(false); $("#focusBtn").focus(); } });
   try {
     await loadAll();
   } catch (e) {

@@ -3,8 +3,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { findEvidence, titleEvidence, stem, findSkills } from "../lib/text.js";
 import { analyze } from "../lib/ats.js";
-import { relevance } from "../lib/jobs.js";
-import { auditGaps, evaluateWithEvidence } from "../lib/evaluate.js";
 import { parseConnections, companyKey, buildContext, scoreConnection, leadQuality, overview } from "../lib/network.js";
 
 const RESUME = `Jordan Example
@@ -56,41 +54,6 @@ test("ATS check doesn't list social media marketing as missing", () => {
   assert.ok(k.missing.includes("Python"));
 });
 
-test("job fit credits the resume even when the focus is another field", () => {
-  const motionFocus = { targetRoles: ["Motion Designer"], keywords: ["After Effects"], skills: findSkills(RESUME), resumeText: RESUME };
-  const fit = relevance({ title: JOB.title, description: JOB.description }, motionFocus);
-  assert.ok(fit.score >= 40, `score ${fit.score}`);
-  assert.ok(!fit.missingSkills.includes("Social media marketing"));
-  const none = relevance({ title: JOB.title, description: JOB.description }, { ...motionFocus, skills: [], resumeText: "Line cook, 2019-2024" });
-  assert.ok(none.score < fit.score);
-});
-
-test("audit catches a 'missing' gap the resume covers, and re-asks once", async () => {
-  const bad = { gaps: [{ requirement: "Social media marketing experience", status: "missing", severity: "dealbreaker", suggestion: "" }, { requirement: "Python", status: "missing", severity: "minor", suggestion: "" }] };
-  const wrong = auditGaps(bad, RESUME);
-  assert.equal(wrong.length, 1);
-  assert.match(wrong[0].quote, /Social Media Marketing/);
-
-  const calls = [];
-  const run = async (input) => {
-    calls.push(input);
-    return { data: input.corrections?.length ? { gaps: [{ requirement: "Python", status: "missing", severity: "minor", suggestion: "" }] } : structuredClone(bad) };
-  };
-  const out = await evaluateWithEvidence(run, { resume: { text: RESUME }, job: JOB });
-  assert.equal(calls.length, 2);
-  assert.ok(calls[0].coverage.some((c) => /social media marketing/i.test(c.term)));
-  assert.equal(calls[1].corrections[0].requirement, "Social media marketing experience");
-  assert.deepEqual(out.evidence.rechecked, 1);
-  assert.equal(out.evidence.disputed, 0);
-});
-
-test("audit flags what the AI still gets wrong after the retry", async () => {
-  const run = async () => ({ data: { gaps: [{ requirement: "Social media marketing experience", status: "missing", severity: "major", suggestion: "", resumeEvidence: "" }] } });
-  const out = await evaluateWithEvidence(run, { resume: { text: RESUME }, job: JOB });
-  assert.equal(out.data.gaps[0].disputed, true);
-  assert.match(out.data.gaps[0].resumeEvidence, /Social Media Marketing/);
-});
-
 const CSV = `Notes:
 "When exporting your connection data, you may notice that some of the email addresses are missing."
 
@@ -117,6 +80,21 @@ test("company names normalise", () => {
 
 const tracker = [{ id: "t1", company: "Duolingo", role: "Motion Designer", status: "applied" }];
 const focus = { roles: ["Motion Designer"], keywords: ["After Effects"] };
+
+test("LinkedIn export parses past the notes preamble, with quotes and duplicates", () => {
+  const { items, skipped } = parseConnections(CSV);
+  assert.equal(items.length, 3);
+  assert.equal(skipped, 1);
+  assert.equal(items[0].company, "Duolingo, Inc.");
+  assert.equal(items[0].connectedOn, "2025-11-14");
+  assert.throws(() => parseConnections("just,some\nrandom,csv"), /LinkedIn connections file/);
+});
+
+test("company names normalise", () => {
+  assert.equal(companyKey("Duolingo, Inc."), companyKey("duolingo"));
+  assert.equal(companyKey("The Acme Company LLC"), "acme");
+});
+
 
 test("connections rank by company, field and role", () => {
   const ctx = buildContext({ focus, tracker, targets: ["Acme"] });
@@ -176,4 +154,16 @@ test("people the AI found are kept only if their page was in the search results"
   const sources = [{ url: "https://acme.com/team/" }, { url: "https://example.com/talk?utm=1" }];
   const people = [{ name: "A", url: "https://acme.com/team" }, { name: "B", url: "https://example.com/talk" }, { name: "C", url: "https://made-up.com/c" }, { name: "", url: "https://acme.com/team" }, { name: "D", url: "" }];
   assert.deepEqual(keepSourced(people, sources).map((p) => p.name), ["A", "B"]);
+});
+
+import { skillCoverage, verifyEvaluation, buildEvidence } from "../lib/evidence.js";
+
+test("the shared evidence check also accepts reworded skills, so a false 'missing' is removed", () => {
+  const resume = "Jordan\nSKILLS\nSocial media marketer, Canva\nEXPERIENCE\nMarketing Coordinator | Acme | 2022 - Present";
+  assert.equal(skillCoverage("Social media marketing", resume).status, "direct");
+  assert.equal(skillCoverage("Python", resume).status, "missing");
+  const ev = buildEvidence({ resumeText: resume, job: { title: "Social Media Marketing Manager", description: "You will run social media marketing." } });
+  const out = verifyEvaluation({ fitScore: 40, gaps: [{ requirement: "Social media marketing experience", severity: "dealbreaker", status: "missing", suggestion: "" }], strengths: [] }, resume, ev);
+  assert.equal(out.gaps.length, 0, "the gap is dropped once the resume is searched");
+  assert.ok(out.fitScore > 40);
 });

@@ -4,39 +4,36 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { getAsset } from "node:sea";
-import { loadDotEnv, read, write, isAllowedKey, settings, DEFAULT_BOARDS, IS_SEA } from "./lib/store.js";
+import { loadDotEnv, read, write, isAllowedKey, settings, DEFAULT_BOARDS } from "./lib/store.js";
 import { analyze } from "./lib/ats.js";
 import { findAiTells, findSkills, norm, AI_TELLS } from "./lib/text.js";
 import { parseConnections, referralCandidates, keepSourced, overview, buildContext, matchCompany, rankConnections, leadQuality, RELATIONSHIPS, LEAD_STATUSES } from "./lib/network.js";
-import { searchJobs, verifyPosting, SOURCE_INFO, classifyType, flagsFor } from "./lib/jobs.js";
+import { searchJobs, verifyPosting, pruneClosed, assess, SOURCE_INFO, AGENCY_DIRECTORY } from "./lib/jobs.js";
+import { experienceYears } from "./lib/fit.js";
 import { parseUpload, resumeToDocx, coverLetterToDocx, resumeToText } from "./lib/files.js";
+import { analyzeLayout, reconcileLayout, textLines } from "./lib/layout.js";
+import { buildEvidence, evidenceForPrompt, verifyEvaluation } from "./lib/evidence.js";
 import { tasks, aiStatus, requireAi, listLocalModels } from "./lib/ai.js";
-import { evaluateWithEvidence } from "./lib/evaluate.js";
+import { COMPAT, fieldsFor, providerList } from "./lib/providers.js";
+import { SEARCH_PROVIDERS } from "./lib/search.js";
+import { APP_DIR, IS_SEA, embedded } from "./lib/paths.js";
+import { PRESETS, suggestFromText, toFocus } from "./lib/focus.js";
+import { searchHidden, aiToJobs, HIDDEN_SOURCES } from "./lib/hidden.js";
 
 loadDotEnv();
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC = path.join(here, "public");
+const PUBLIC = path.join(APP_DIR, "public");
 const PORT = Number(process.env.PORT) || 5317;
 const HOST = process.env.HOST || "127.0.0.1";
 const MAX_BODY = 25 * 1024 * 1024;
 const COMPANY_TTL = 14 * 86400000;
-const SECRET_KEYS = ["anthropicApiKey", "deepseekApiKey", "localApiKey", "adzunaAppKey", "rapidApiKey", "usajobsKey"];
+const SECRET_KEYS = ["anthropicApiKey", ...Object.keys(COMPAT).map((id) => fieldsFor(id).key), "adzunaAppKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey"];
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 
 // ---------- Seed data ----------
 
-export const DEFAULT_FOCUS = {
-  id: "motion",
-  label: "Motion graphics",
-  roles: ["Motion Designer", "Motion Graphics Designer", "Animator", "2D/3D Motion Designer", "Video Editor"],
-  keywords: ["After Effects", "Cinema 4D", "Rive", "Lottie", "Illustrator", "Photoshop", "Premiere Pro"],
-  avoidKeywords: [],
-  industries: [],
-  seniority: "",
-};
+export const DEFAULT_FOCUS = { id: "motion", label: PRESETS[0].label, roles: [...PRESETS[0].roles], keywords: [...PRESETS[0].keywords], avoidKeywords: [], industries: [], seniority: "", hints: { ...PRESETS[0].hints } };
 
 function seed() {
   if (!read("profile")) {
@@ -78,7 +75,7 @@ function publicSettings() {
 function saveSettings(incoming = {}) {
   const saved = read("settings", {}) || {};
   const next = { ...saved };
-  const allowed = ["aiProvider", "anthropicApiKey", "deepseekApiKey", "deepseekModel", "localBaseUrl", "localModel", "localApiKey", "model", "adzunaAppId", "adzunaAppKey", "adzunaCountry", "rapidApiKey", "usajobsKey", "usajobsEmail", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks"];
+  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "adzunaAppId", "adzunaAppKey", "adzunaCountry", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks"];
   for (const k of allowed) {
     if (!(k in incoming)) continue;
     let v = incoming[k];
@@ -211,7 +208,7 @@ export function enforceFormat(original, tailored) {
       report.warnings.push(`Section "${os.heading}" was missing from the tailored version; restored the original.`);
       return structuredClone(os);
     }
-    const s = { ...ts, heading: os.heading, kind: os.kind };
+    const s = { ...ts, heading: os.heading, kind: os.kind, ...(os.layout ? { layout: os.layout } : {}) };
     if (ts.heading !== os.heading) report.restored.push(`Heading "${ts.heading}" renamed back to "${os.heading}".`);
     const oi = os.items || [], ti = ts.items || [];
     if (oi.length === ti.length) {
@@ -255,7 +252,13 @@ function searchProfile() {
   const resume = activeResume();
   const text = resume ? resume.text || (resume.structured ? resumeToText(resume.structured) : "") : "";
   const skills = [...new Set([...findSkills(text), ...findSkills((focus.keywords || []).join(", "))])];
-  return { targetRoles: focus.roles || [], keywords: focus.keywords || [], avoidKeywords: focus.avoidKeywords || [], skills, resumeText: text };
+  const prefs = profile.preferences || {};
+  return {
+    targetRoles: focus.roles || [], keywords: focus.keywords || [], avoidKeywords: focus.avoidKeywords || [], skills,
+    industries: focus.industries || [], seniorityText: focus.seniority || "", years: experienceYears(text), homeLocation: profile.location || "",
+    prefs: { workplace: prefs.workplace || [], types: prefs.types || [], minPay: prefs.minPay || "", locations: prefs.locations || "" },
+    hasResume: !!text,
+  };
 }
 
 // ---------- Networking inputs ----------
@@ -296,12 +299,15 @@ route("GET", /^\/api\/status$/, () => {
     ok: true,
     hasAnthropicKey: !!s.anthropicApiKey,
     ai: aiStatus(s),
+    providers: providerList(),
     aiReady: aiStatus(s).ready,
     model: s.model,
     useFallbacks: s.useFallbacks,
     resumes: (r.items || []).length,
     activeResumeId: r.activeId,
     sources: sourcesStatus(),
+    agencies: AGENCY_DIRECTORY,
+    searchProviders: Object.entries(SEARCH_PROVIDERS).map(([id, p]) => ({ id, label: p.label, note: p.note, help: p.help || "", keyed: p.keyed, keyField: p.keyField || "" })),
     aiTells: AI_TELLS,
     version: VERSION,
     build: typeof __BUILD__ !== "undefined" ? __BUILD__ : "from source",
@@ -338,6 +344,14 @@ route("POST", /^\/api\/parse$/, async (req, m, body) => {
   return parseUpload(body);
 });
 
+// Re-measure formatting and fix an already-structured resume to match it. No AI needed, so it also repairs older resumes.
+route("POST", /^\/api\/relayout$/, (req, m, body) => {
+  if (!body.structured?.sections) throw fail(400, "Send {structured, text, layout?}.");
+  const text = body.text || resumeToText(body.structured);
+  const layout = body.layout?.sections ? body.layout : analyzeLayout(textLines(text));
+  return { structured: reconcileLayout(body.structured, layout), layout, measured: !!body.layout?.sections };
+});
+
 route("POST", /^\/api\/ats$/, (req, m, body) => {
   let resumeText = body.resumeText;
   if (!resumeText && body.resume) resumeText = typeof body.resume === "string" ? body.resume : resumeToText(body.resume);
@@ -350,6 +364,51 @@ route("POST", /^\/api\/ats$/, (req, m, body) => {
   return report;
 });
 
+
+// Suggest job focuses from the resume. Works without AI (keyword scoring); uses AI when a key is set.
+route("POST", /^\/api\/focuses\/suggest$/, async (req, m, body) => {
+  const r = read("resumes", { items: [] }) || { items: [] };
+  const resume = (body.resumeId && (r.items || []).find((x) => x.id === body.resumeId)) || activeResume();
+  if (!resume) throw fail(400, "Add a resume first (Resumes tab).", "NO_RESUME");
+  const text = resume.text || (resume.structured ? resumeToText(resume.structured) : "");
+  const basic = suggestFromText(text).slice(0, 5).map(({ preset, score, hits }) => ({ ...toFocus(preset), why: `Your resume mentions ${hits.slice(0, 4).join(", ")}.`, strength: score >= 6 ? "strong" : score >= 3 ? "solid" : "stretch", presetId: preset.id }));
+  if (!aiStatus().ready) return { via: "basic", focuses: basic, presets: PRESETS.map((p) => ({ id: p.id, label: p.label })) };
+  try {
+    const res = await tasks.suggestFocuses({ resume, profile: read("profile", {}) });
+    const focuses = res.data.focuses.map((f) => ({ id: `${f.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 16)}-${Math.random().toString(36).slice(2, 6)}`, ...f }));
+    return { via: "ai", focuses, presets: PRESETS.map((p) => ({ id: p.id, label: p.label })), usage: res.usage };
+  } catch (e) {
+    return { via: "basic", aiError: e.message, focuses: basic, presets: PRESETS.map((p) => ({ id: p.id, label: p.label })) };
+  }
+});
+route("GET", /^\/api\/focuses\/presets$/, () => ({ presets: PRESETS.map((p) => toFocus(p)) }));
+
+// Hidden opportunities: posts and threads that never reach job boards (Hacker News, Mastodon, plus an optional Claude web hunt).
+route("POST", /^\/api\/hidden\/search$/, async (req, m, body) => {
+  const profile = read("profile", {});
+  const focus = activeFocus(profile);
+  const queries = body.queries?.length ? body.queries : [...(focus.roles || []).slice(0, 4), ...(focus.keywords || []).slice(0, 4)];
+  const days = Number(body.maxAgeDays) || 30;
+  const wanted = (body.sources || []).filter((x) => x !== "ai");
+  const r = await searchHidden({ queries, days, sources: wanted.length ? wanted : (body.sources?.includes("ai") ? [] : undefined), focus });
+  r.at = new Date().toISOString();
+  if ((body.sources || []).includes("ai")) {
+    const a = aiStatus();
+    if (!a.ready) r.status.ai = { ok: false, count: 0, error: "Add an AI key in Settings to use the web hunt." };
+    else if (!a.webSearch) r.status.ai = { ok: false, count: 0, error: `The web hunt needs web search. Pick a search provider in Settings.` };
+    else {
+      try {
+        const ai = await tasks.hiddenOpps({ profile, queries, days });
+        const extra = aiToJobs(ai.data?.opportunities, r.wanted, focus);
+        const seen = new Set(r.jobs.map((j) => j.url)); const fresh = extra.filter((j) => !seen.has(j.url));
+        r.jobs = [...r.jobs, ...fresh].sort((x, y) => y.fit.score - x.fit.score); r.total = r.jobs.length; r.status.ai = { ok: true, count: fresh.length };
+      } catch (e) { r.status.ai = { ok: false, count: 0, error: String(e.message || e) }; }
+    }
+  }
+  return r;
+});
+route("GET", /^\/api\/hidden\/sources$/, () => ({ sources: HIDDEN_SOURCES }));
+
 route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
   const name = m[1];
   const fn = tasks[name];
@@ -357,12 +416,12 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
   requireAi();
   const input = { ...body };
   if (!input.profile) input.profile = read("profile", {});
-  if (["evaluate", "tailor", "coverLetter", "interviewPrep"].includes(name) && !input.resume) {
+  if (["evaluate", "tailor", "coverLetter", "interviewPrep", "interestAngles"].includes(name) && !input.resume) {
     const r = activeResume();
     if (!r) throw fail(400, "Add a resume first (Resumes tab).", "NO_RESUME");
     input.resume = r;
   }
-  if (["evaluate", "tailor", "coverLetter", "interviewPrep", "referralPlan", "findReferrers", "referralMessages"].includes(name) && !input.job) throw fail(400, "Paste or pick a job first.", "NO_JOB");
+  if (["evaluate", "tailor", "coverLetter", "interviewPrep", "referralPlan", "interestAngles", "findReferrers", "referralMessages"].includes(name) && !input.job) throw fail(400, "Paste or pick a job first.", "NO_JOB");
 
   if (name === "companyResearch") {
     if (!input.company) throw fail(400, "Which company?");
@@ -375,7 +434,24 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
     write("companies", { ...(read("companies", {}) || {}), [ck]: entry });
     return { ...entry, cached: false, usage: r.usage };
   }
-  if (name === "evaluate") return evaluateWithEvidence(fn, input);
+  if (name === "companyBrief") {
+    if (!input.company) throw fail(400, "Which company?");
+    const cache = read("briefs", {}) || {};
+    const ck = key(input.company);
+    const hit = cache[ck];
+    if (hit && !input.refresh && Date.now() - new Date(hit.fetchedAt).getTime() < COMPANY_TTL) return { ...hit, cached: true };
+    const r = await fn(input);
+    const entry = { data: r.data, sources: r.sources, fetchedAt: new Date().toISOString(), model: r.model };
+    write("briefs", { ...cache, [ck]: entry });
+    return { ...entry, cached: false, usage: r.usage };
+  }
+  if (name === "evaluate") {
+    const text = input.resume?.text || (input.resume?.structured ? resumeToText(input.resume.structured) : "");
+    input.evidence = evidenceForPrompt(buildEvidence({ resumeText: text, job: input.job || {} }));
+    const result = await fn(input);
+    result.data = verifyEvaluation(result.data, text, buildEvidence({ resumeText: text, job: input.job || {} }));
+    return result;
+  }
 
   if (name === "referralPlan") {
     // Hand the planner the people the person already knows at this company.
@@ -513,26 +589,32 @@ route("POST", /^\/api\/jobs\/search$/, async (req, m, body) => {
   const listSources = (q.sources || []).filter((x) => x !== "web");
   const [main, web] = await Promise.all([
     listSources.length || !q.sources?.length ? searchJobs({ ...q, sources: listSources }, s, profile) : Promise.resolve({ jobs: [], status: {}, dropped: {}, total: 0 }),
-    wantWeb ? tasks.webJobSearch({ profile: read("profile", {}), queries: q.queries, location: q.location, maxAgeDays: q.maxAgeDays || 30, remoteOnly: q.remoteOnly }).then((r) => ({ ok: true, r }), (e) => ({ ok: false, e })) : null,
+    wantWeb ? tasks.webJobSearch({ profile: read("profile", {}), queries: q.queries, location: q.location, maxAgeDays: q.maxAgeDays || 30, remoteOnly: q.remoteOnly, gigs: q.gigs }).then((r) => ({ ok: true, r }), (e) => ({ ok: false, e })) : null,
   ]);
   if (web) {
     if (web.ok) {
       const list = Array.isArray(web.r.data?.jobs) ? web.r.data.jobs : [];
       const seen = new Set(main.jobs.map((j) => `${key(j.title)}|${key(j.company)}`));
-      let added = 0;
+      const fresh = [];
       for (const w of list) {
         if (!w.url || !w.title) continue;
         const k = `${key(w.title)}|${key(w.company)}`;
         if (seen.has(k)) continue;
         seen.add(k);
         const j = { id: `Web:${w.url}`, source: "AI web search", via: w.source || "", title: w.title, company: w.company || "", location: w.location || "", remote: /remote/i.test(w.location || ""), rawType: w.employmentType || "", salary: w.salary || "", postedAt: Date.parse(w.posted) ? new Date(w.posted).toISOString() : null, postedText: w.posted || "", expiresAt: null, url: w.url, applyUrl: w.url, description: w.whyRelevant || "", tags: [] };
-        j.type = classifyType(j);
+        assess(j, profile);
         if (q.types?.length && !q.types.includes(j.type)) continue;
-        j.flags = flagsFor(j);
-        j.fit = { score: 50, why: [w.whyRelevant || "found by web search"].filter(Boolean), jobSkills: [], missingSkills: [] };
-        main.jobs.push(j);
-        added++;
+        if (q.employers?.length && !q.employers.includes(j.employerKind)) continue;
+        if (q.regions?.length && !q.regions.includes(j.region.id)) continue;
+        if (w.whyRelevant) j.fit.why.unshift(w.whyRelevant);
+        fresh.push(j);
       }
+      // Search results can point at postings that have since closed: open each one before showing it.
+      const live = await pruneClosed(fresh, { limit: 30 });
+      main.jobs.push(...live.jobs);
+      main.jobs.sort((a, b) => b.fit.score - a.fit.score);
+      main.dropped = { ...main.dropped, closed: (main.dropped?.closed || 0) + live.closed };
+      const added = live.jobs.length;
       main.status.web = { ok: true, count: added };
     } else {
       main.status.web = { ok: false, error: friendly(web.e).error };
@@ -542,18 +624,20 @@ route("POST", /^\/api\/jobs\/search$/, async (req, m, body) => {
 });
 
 route("POST", /^\/api\/jobs\/verify$/, async (req, m, body) => {
-  if (Array.isArray(body.urls)) {
-    const urls = body.urls.slice(0, 60);
+  // items: [{url, applyUrl}] (or the older urls: []). The apply page is checked too when it lives on another site.
+  const items = Array.isArray(body.items) ? body.items : Array.isArray(body.urls) ? body.urls.map((url) => ({ url })) : null;
+  if (items) {
+    const list = items.slice(0, 80).filter((x) => x && x.url);
     const out = {};
     // Small batches so we don't hammer any one site.
-    for (let i = 0; i < urls.length; i += 6) {
-      const part = await Promise.all(urls.slice(i, i + 6).map((u) => verifyPosting(u)));
-      urls.slice(i, i + 6).forEach((u, k) => (out[u] = part[k]));
+    for (let i = 0; i < list.length; i += 8) {
+      const part = await Promise.all(list.slice(i, i + 8).map((x) => verifyPosting(x.url, x.applyUrl, { timeout: 10000 })));
+      list.slice(i, i + 8).forEach((x, k) => (out[x.url] = part[k]));
     }
     return { results: out };
   }
-  if (!body.url) throw fail(400, "Send {url} or {urls: []}.");
-  return verifyPosting(body.url);
+  if (!body.url) throw fail(400, "Send {url} or {items: [{url, applyUrl}]}.");
+  return verifyPosting(body.url, body.applyUrl);
 });
 
 route("POST", /^\/api\/export\/docx$/, async (req, m, body) => {
@@ -575,26 +659,21 @@ route("POST", /^\/api\/export\/docx$/, async (req, m, body) => {
 
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".webmanifest": "application/manifest+json" };
 
-// The UI files are read from disk, or from inside the .exe when running as one.
-function readPublic(rel, cb) {
-  if (!IS_SEA) return fs.readFile(path.join(PUBLIC, rel), cb);
-  try {
-    cb(null, Buffer.from(getAsset(`public/${rel}`)));
-  } catch (e) {
-    cb(e);
-  }
-}
-
 function serveStatic(req, res, pathname) {
   let p = decodeURIComponent(pathname);
   if (p === "/") p = "/index.html";
+  if (IS_SEA) { // single-file build: pages are embedded in the executable
+    const name = p.replace(/^\//, "");
+    const data = embedded(name) || (!path.extname(p) ? embedded("index.html") : null);
+    if (!data) return send(res, 404, "Not found");
+    return send(res, 200, data, { "Content-Type": MIME[path.extname(embedded(name) ? name : "index.html")] || "application/octet-stream", "Cache-Control": "no-cache" });
+  }
   const file = path.normalize(path.join(PUBLIC, p));
   if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, "Forbidden");
-  const rel = path.relative(PUBLIC, file).split(path.sep).join("/");
-  readPublic(rel, (err, data) => {
+  fs.readFile(file, (err, data) => {
     if (err) {
       // Unknown non-asset paths fall back to the app shell.
-      if (!path.extname(p)) return readPublic("index.html", (e2, html) => (e2 ? send(res, 404, "Not found") : send(res, 200, html, { "Content-Type": MIME[".html"] })));
+      if (!path.extname(p)) return fs.readFile(path.join(PUBLIC, "index.html"), (e2, html) => (e2 ? send(res, 404, "Not found") : send(res, 200, html, { "Content-Type": MIME[".html"] })));
       return send(res, 404, "Not found");
     }
     send(res, 200, data, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-cache" });
@@ -636,11 +715,11 @@ server.requestTimeout = 15 * 60 * 1000;
 server.headersTimeout = 60 * 1000;
 // The portable launcher sets OPEN_BROWSER=1 so a double-click opens the app.
 function openBrowser(url) {
-  if (process.env.OPEN_BROWSER !== "1" && !IS_SEA) return;
+  if (process.env.OPEN_BROWSER !== "1" && !(IS_SEA && process.env.NO_OPEN !== "1")) return; // the .exe opens your browser itself
   const [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
   try {
     const child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
-    child.on("error", () => {}); // no browser opener available; the URL is printed anyway
+    child.on("error", () => {}); // no browser launcher available: the address is printed above
     child.unref();
   } catch {
     // Opening the browser is a convenience; the URL is printed either way.

@@ -45,12 +45,12 @@ test.after(() => server.close());
 
 const configure = (extra = {}) => write("settings", { aiProvider: "local", localBaseUrl: base, localModel: "llama3.1:8b", ...extra });
 
-test("local provider is ready once an address and model are set, and has no web search", () => {
+test("local provider is ready once an address and model are set", () => {
   write("settings", { aiProvider: "local", localBaseUrl: base });
   assert.equal(aiStatus().ready, false);
   configure();
   const st = aiStatus();
-  assert.deepEqual([st.ready, st.local, st.webSearch, st.model], [true, true, false, "llama3.1:8b"]);
+  assert.deepEqual([st.ready, st.local, st.model], [true, true, "llama3.1:8b"]);
 });
 
 test("runs a task through the local server without a key", async () => {
@@ -117,9 +117,11 @@ test("explains a missing model and an unreachable server", async () => {
   await assert.rejects(tasks.humanize({ text: "hi", profile: {} }), (e) => e.code === "NETWORK" && /Ollama/.test(e.message));
 });
 
-test("web-search tasks explain that local AI can't do them", async () => {
+test("local AI gets web search through the app's own search step", () => {
   configure();
-  await assert.rejects(tasks.companyResearch({ company: "Acme", profile: {} }), (e) => e.code === "NO_WEB_SEARCH" && /Local AI/.test(e.message));
+  const st = aiStatus();
+  assert.equal(st.webVia, "search");
+  assert.equal(st.webSearch, true);
 });
 
 test("lists installed models, and rejects bad addresses", async () => {

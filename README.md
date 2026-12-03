@@ -17,8 +17,16 @@ browser UI. Built for motion designers first, and works for any field.
   JSearch (LinkedIn/Indeed/Glassdoor via Google for Jobs) and USAJOBS. An optional AI web search
   covers studio sites and niche boards (Motionographer, School of Motion, ProductionHUB…).
   Expired and old postings are dropped and duplicates merged. Each job shows its type
-  (full-time, contract, freelance…), pay, fit score and red flags. A "Verify still open"
+  (full-time, contract, freelance…), whether it's **in the US or abroad** (rates differ), who posted it
+  (direct employer, agency/studio, or staffing firm), pay, fit score and red flags. **Include agencies & short-term
+  gigs** also searches "freelance …" and "contract …" variants; filter results by *Where* and *Posted by*, and use
+  *Target agencies & staffing firms* for quick searches on creative staffing agencies. A "Verify still open"
   check is built in.
+- **Hidden opportunities** (Jobs → Hidden opportunities): the openings job boards never show you. Reads public
+  hiring posts on Hacker News "Who is hiring?" and "Seeking freelancer?" threads, and Mastodon
+  hashtags, ranks them against your active focus, flags unpaid or exposure-only asks, and lets you track or
+  write outreach for them like any other job. An optional **AI web hunt** (Claude API key) searches the open web
+  for obscure postings (forums, social posts, studio "freelancers wanted" pages, niche newsletters).
 - **Company check**: ratings with links, contractor experience, pay, interview process,
   news and red flags (cached for 14 days).
 - **Networking & leads**: a lead tracker with a quality score, your own Good / Maybe / Not a
@@ -41,6 +49,16 @@ browser UI. Built for motion designers first, and works for any field.
 Every AI output is editable, and nothing is ever sent for you. The AI has honesty rules: it
 won't invent experience. Where a number would help, it leaves a placeholder like
 `[# videos/month]` for you to fill in.
+
+## Interests, voice and the Library
+
+- **Interests & Voice** (sidebar): add what you're into, paste your own posts and writing, and let Claude analyze how you write and what you value. The resulting voice guide is editable and is used in every draft. Pick a job and "Find angles" turns your interests into honest resume lines, cover-letter hooks, talking points and unconventional ways to apply. The cover letter page has a "Creative pitch" format and can weave selected interests in.
+- **Cover letter revisions**: on the Cover Letters page, tell Claude exactly what to change (quick critique chips plus your own words) and give it true details to work in. It keeps everything you did not criticize, lists what changed, asks questions that would make the letter more personal (your answers feed the next revision), and keeps every earlier version for undo or restore.
+- **Library** (sidebar): evaluations, tailored resumes, cover letters, interview prep, networking plans, outreach, company checks and interest angles are saved automatically to `data/documents.json`. Search, reopen, download or delete one or many. Nothing is removed unless you delete it.
+
+## Single-file Windows app
+Run `scripts/build-exe.sh` to build `dist/CareerCopilot.exe`: one file with the app, its pages and every
+library inside. Double-click it; your browser opens. Your data is saved in a `data` folder next to the `.exe`.
 
 ## Setup
 
@@ -86,9 +104,10 @@ Add keys in **Settings** (or in a `.env` file, see below).
 
 | Key | What it turns on | Where to get it |
 | --- | --- | --- |
-| Anthropic API key (Claude) | Evaluation, tailoring, resume structuring, cover letters, outreach, referral plans, lead assessment, networking plans, interview prep, company research, AI web job search | [console.anthropic.com](https://console.anthropic.com/settings/keys) → API keys (add billing credit) |
-| DeepSeek API key (alternative to Claude) | The same AI features **except** company research and AI web job search (DeepSeek's API has no web search) | [platform.deepseek.com](https://platform.deepseek.com/api_keys) → API keys (top up your balance) |
-| Local AI (no key) | The same AI features **except** company research and AI web job search. Runs on your own computer, free, and nothing leaves it | Install [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai), download a model, turn on its local server, then pick **Local AI** in Settings |
+| Anthropic API key (Claude) | Evaluation, tailoring, resume structuring, cover letters, outreach, referral plans, interview prep, company research, AI web job search | [console.anthropic.com](https://console.anthropic.com/settings/keys) → API keys (add billing credit) |
+| DeepSeek API key (alternative to Claude) | The same AI features, including company research and AI web job search, which use the web search below | [platform.deepseek.com](https://platform.deepseek.com/api_keys) → API keys (top up your balance) |
+| Local AI (no key) | The same AI features, including company research and AI web job search, which use the web search below. Runs on your own computer, free, and nothing you write leaves it | Install [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai), download a model, turn on its local server, then pick **Local AI** in Settings |
+| Brave Search or Tavily key (optional) | Steadier web search for DeepSeek and other non-Claude AIs. Without one, the app uses DuckDuckGo (no key, best effort) | [brave.com/search/api](https://brave.com/search/api/) or [tavily.com](https://tavily.com) |
 | Adzuna app ID + key | Adzuna (large job aggregator) | [developer.adzuna.com](https://developer.adzuna.com/) → register → create an app |
 | RapidAPI key | JSearch: LinkedIn, Indeed, Glassdoor, ZipRecruiter via Google for Jobs | [rapidapi.com](https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch) → subscribe to JSearch (free plan) → copy `X-RapidAPI-Key` |
 | USAJOBS key + email | US federal jobs | [developer.usajobs.gov](https://developer.usajobs.gov/apirequest/) → request an API key (use the same email in Settings) |
@@ -110,8 +129,9 @@ USAJOBS_EMAIL=you@example.com
 
 **AI provider.** Pick Claude (default) or DeepSeek in Settings → AI provider. With DeepSeek,
 the app uses its JSON mode, checks every answer against the expected format and asks once for a
-fix if something doesn't match. Company check and the AI web search job source need web search,
-so they only work with Claude. The DeepSeek model defaults to `deepseek-v4-flash`; if DeepSeek
+fix if something doesn't match. Company check, the AI web search job source and the AI web hunt need web
+results: Claude searches on its own; with any other AI the app runs the search itself (Settings → Web search
+for DeepSeek and other AIs) and your AI reads the results. The DeepSeek model defaults to `deepseek-v4-flash`; if DeepSeek
 renames its models, change the name in Settings. Per DeepSeek's privacy policy, what you send
 (resume, job text) is processed and stored on servers in China.
 
@@ -123,7 +143,7 @@ choose **Local AI**, press Ollama (`http://localhost:11434/v1`) or LM Studio
 model. With Ollama the app uses Ollama's own API, which forces the model to follow the exact
 answer format and lets the app set a context window big enough for a resume; with LM Studio and
 others, raise the model's context length to 16k or more yourself. Small local models are slower and less careful than Claude, and company check and the
-AI web job search need web search, which only Claude provides.
+AI web job search use the app's own search step (see below), then your local model reads the results.
 
 **Model.** The default Claude model is `claude-opus-5-5`. You can switch to a cheaper, faster model
 (for example `claude-sonnet-5-5`) in Settings.
@@ -158,19 +178,17 @@ rating adjusts it, and "Not a fit" caps it. The reasons are shown on every lead.
 
 ## How evaluation is checked
 
-The AI evaluation used to rely on the model's reading alone, which could wrongly report a
-qualification as missing. Now a text search runs around it:
+The AI is never the only judge of what your resume contains. `lib/evidence.js` searches the resume text itself:
 
-1. Before the AI sees anything, the app finds the resume lines that match the job's terms,
-   including different wording ("social media marketer" vs "social media marketing") and
-   passes them to the AI as verified facts, along with the full original resume text.
-2. After the AI answers, every gap marked "missing" is searched for in the resume. If a line
-   backs it up, the AI is shown the line and evaluates again (once).
-3. Anything still marked missing with a matching resume line is flagged "Check this one" with
-   the line quoted, so you can judge.
+1. Before the AI sees anything, every skill the posting asks for is searched for in the resume: the exact
+   words, a tool that means it (Premiere Pro means video editing), or the same words in another form or order
+   ("social media marketer" for "social media marketing"). The result goes to the AI as ground truth, and the
+   AI also gets the full original resume text.
+2. After the AI answers, any "gap" the resume actually covers is removed or downgraded, the quoted line is
+   shown, and the fit score is adjusted, so a false "no qualifications" can't stand.
 
-The ATS check and job fit scores use the same matching, so a job outside your active focus
-still scores well when your resume shows that work.
+The ATS check uses the same matching, and its keyword card says whether each term was found, how often the
+posting uses it, and which line of your resume matched.
 
 ## Privacy
 
@@ -218,10 +236,10 @@ lib/store.js     JSON file store in data/, settings, .env loader
 lib/files.js     PDF/DOCX/TXT parsing, DOCX export
 lib/ats.js       deterministic ATS analyzer
 lib/text.js      skill vocabulary, keyword and evidence matching, AI-tell detector
-lib/evaluate.js  wraps the AI evaluation in a resume text search (catches false "missing")
-lib/network.js   LinkedIn CSV import, connection ranking, lead quality, company map
 lib/jobs.js      job board adapters, type classification, flags, fit, verify
-lib/ai.js        AI tasks: Claude (structured outputs, web search) or DeepSeek (JSON mode)
+lib/ai.js        AI tasks: Claude (structured outputs, web search) or any OpenAI-compatible AI, cloud or local (Ollama, LM Studio…)
+lib/providers.js the one list of AI providers and their settings keys
+lib/network.js   LinkedIn CSV import, connection ranking, lead quality, company map, referral finder
 public/          the UI (index.html, styles.css, app.js); no build step
 test/            `npm test` (node:test) for matching, evaluation audit and networking logic
 ```
@@ -229,4 +247,11 @@ test/            `npm test` (node:test) for matching, evaluation audit and netwo
 API (all JSON, localhost only): `GET /api/status`, `GET /api/sources`,
 `GET|PUT /api/state/:key`, `POST /api/parse`, `POST /api/ats`, `POST /api/ai/:task`,
 `POST /api/jobs/search`, `POST /api/jobs/verify`, `POST /api/export/docx`,
-`POST /api/network/import`, `POST /api/network/overview`.
+`POST /api/network/import`, `POST /api/network/overview`, `POST /api/network/referral-candidates`,
+`POST /api/local/models`.
+
+## Jobs: open postings, pay and fit
+
+- **Still open.** After a search the best matches are opened one by one (the listing and, when it is on another site, the employer's apply page) and anything closed is dropped: removed pages, "position filled" notices, a passed closing date in the page's job data, or a redirect to the general careers page. Results kept from an earlier visit are re-checked when you come back, and saved jobs are re-checked once a day (closed ones stay saved but are badged). Sites that block automated checks show "Couldn't confirm it's open".
+- **Pay.** Every job says how it pays (salaried, hourly, day rate, monthly, per project) and the figure the posting states, taken from the listing's pay field or found in the description, with a full-time yearly equivalent for hourly and day rates. When no figure is given it says so and marks the pay type as "likely". Figures are never invented.
+- **Fit.** The score is the sum of seven parts: role match (30), skills and tools (25, required counts more than nice-to-have), level and years (15), work setup and location (10), job type (8), pay against your minimum (7) and industry (5), minus penalties for avoided words and scam or unpaid-work wording. A posting whose title is a different job is capped at 40. Each card shows the parts under "How this score was worked out". It uses your active focus, Preferences, profile location and the dates on your active resume.
