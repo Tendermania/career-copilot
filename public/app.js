@@ -3614,6 +3614,7 @@ view("settings", "Settings", async (main) => {
     <div class="card"><h2>Job search keys <span class="hint">all optional; free-plan sources, check each provider's current limits</span></h2>
       <div class="grid cols-3">
         ${keyField("rapidApiKey", "RapidAPI key (JSearch)", "Free plan on RapidAPI, with a small monthly request limit. Covers LinkedIn, Indeed, Glassdoor, ZipRecruiter via Google for Jobs.", "https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch")}
+        <div class="field"><label>JSearch pages per search</label><select name="jsearchPages" style="max-width:260px">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${(s.jsearchPages || 1) === n ? "selected" : ""}>${n} page${n > 1 ? "s" : ""} (about ${n * 10} results)</option>`).join("")}</select><div class="hint">More pages means more LinkedIn, Indeed and Glassdoor results, but each page uses one request from your RapidAPI limit, and your plan's monthly total is shared across every search.</div></div>
         ${keyField("joobleApiKey", "Jooble API key", "Free key. International job aggregator.", "https://jooble.org/api/about")}
         ${keyField("findworkApiKey", "Findwork API key", "Free key. Tech, design and remote roles.", "https://findwork.dev/developers/")}
       </div>
@@ -3642,7 +3643,7 @@ view("settings", "Settings", async (main) => {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
+    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), jsearchPages: Number(fd.get("jsearchPages")) || 1, searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
     const compat = (S.status.providers || []).filter((pv) => pv.id !== "claude");
     for (const pv of compat) { const m = fd.get(`${pv.id}Model`); if (m !== null) body[`${pv.id}Model`] = m; }
     for (const id of ["custom", "local"]) if (fd.get(`${id}BaseUrl`) !== null) body[`${id}BaseUrl`] = fd.get(`${id}BaseUrl`);
