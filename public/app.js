@@ -418,7 +418,7 @@ function resumeBlocks(r, template = "original") {
     }
     items.forEach((it, idx) => {
       const gap = idx === 0 ? 0 : L?.itemGapPt != null && original ? L.itemGapPt : sp.gap;
-      let left, right = "", below = "";
+      let left, right = "", below = "", sub = "";
       if (L?.mode === "labelled" && it.title && !it.organization && !it.dates && !it.bullets?.length) {
         add(`<div class="rb rs-label" style="padding-top:${idx ? 1 : 0}pt"><b>${esc(it.title)}:</b> ${esc(it.details)}</div>`);
         return;
@@ -427,12 +427,20 @@ function resumeBlocks(r, template = "original") {
         const fields = [...L.order, ...["title", "organization", "location"].filter((f) => !L.order.includes(f))];
         const boldSet = new Set(L.boldFields?.length ? L.boldFields : [L.order[0]]);
         const sepTxt = L.sep && L.sep.trim() === "|" ? " | " : L.sep || " | ";
-        left = fields.filter((f) => it[f]).map((f) => (boldSet.has(f) ? `<b>${esc(it[f])}</b>` : esc(it[f]))).join(esc(sepTxt));
+        const present = fields.filter((f) => it[f]);
         const place = L.datesPlacement || "right";
-        if (it.dates) {
-          if (place === "below") below = esc(it.dates);
-          else if (place === "inline") left += `${esc(sepTxt)}${esc(it.dates)}`;
-          else right = esc(it.dates);
+        if (present.length > 1) {
+          // Two rows: role (bold) with the dates right-aligned, then company | location in italics underneath.
+          left = `<b>${esc(it[present[0]])}</b>`;
+          sub = present.slice(1).map((f) => esc(it[f])).join(esc(sepTxt));
+          if (it.dates) { if (place === "below") below = esc(it.dates); else right = esc(it.dates); }
+        } else {
+          left = present.map((f) => (boldSet.has(f) ? `<b>${esc(it[f])}</b>` : esc(it[f]))).join(esc(sepTxt));
+          if (it.dates) {
+            if (place === "below") below = esc(it.dates);
+            else if (place === "inline") left += `${esc(sepTxt)}${esc(it.dates)}`;
+            else right = esc(it.dates);
+          }
         }
       } else if (original) {
         const ord = lay.datesRight ? lay.order.filter((k) => k !== "dates") : lay.order;
@@ -442,8 +450,9 @@ function resumeBlocks(r, template = "original") {
         left = [it.title && `<b>${esc(it.title)}</b>`, it.organization && esc(it.organization)].filter(Boolean).join(template === "modern" ? " — " : ", ");
         right = [it.location, it.dates].filter(Boolean).map(esc).join(" · ");
       }
-      const hasMore = !!(below || it.details || it.bullets?.length);
+      const hasMore = !!(sub || below || it.details || it.bullets?.length);
       if (left || right) add(`<div class="rb rs-line" style="padding-top:${gap}pt"><span>${left}</span><span class="rs-right">${right}</span></div>`, hasMore);
+      if (sub) add(`<div class="rb rs-sub"><i>${sub}</i></div>`, !!(below || it.details || it.bullets?.length));
       if (below) add(`<div class="rb rs-dateline">${below}</div>`, !!(it.details || it.bullets?.length));
       if (it.details) add(`<p class="rb rs-details">${esc(it.details)}</p>`, !!it.bullets?.length);
       (it.bullets || []).forEach((b, bi) => add(`<ul class="rb rs-bullets"><li style="padding-top:${bi ? 1 : 2}pt">${esc(b)}</li></ul>`));
@@ -2045,11 +2054,11 @@ slots.jobs = {
         <div class="field"><label>Posted by</label><select data-f="employer">${[["", "Anyone"], ["agencies", "Agencies, studios & staffing"], ["agency", "Creative agencies / studios"], ["staffing", "Staffing & recruiters"], ["direct", "Direct employers"]].map(([v, l]) => `<option value="${v}" ${fl.employer === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="field"><label>Platform <span class="hint">where it's listed</span></label><select data-f="platform"><option value="">All platforms</option>${platCounts.map(([n, c]) => `<option value="${esc(n)}" ${fl.platform === n ? "selected" : ""}>${esc(n)} (${c})</option>`).join("")}</select></div>
         <div class="field"><label>Source</label><select data-f="source"><option value="">All sources</option>${srcs.map((s) => `<option ${fl.source === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></div>
+        <div class="field"><label>Sort</label><select data-f="sort"><option value="fit">Best fit</option><option value="new" ${fl.sort === "new" ? "selected" : ""}>Newest</option></select></div>
+        <div class="field"><label>Highest level to show</label><select data-f="maxLevel"><option value="any">Any level</option>${LEVELS.filter((l) => l.rank >= 1 && l.rank <= 5).map((l) => `<option value="${l.id}" ${fl.maxLevel === l.id ? "selected" : ""}>${{ entry: "Entry / junior only", mid: "Up to mid-level (hide senior+)", senior: "Up to senior (hide lead+)", lead: "Up to lead (hide directors+)", director: "Up to director (hide VP+)" }[l.id]}</option>`).join("")}</select></div>
         <div class="field"><label>Posted within</label><select data-f="within"><option value="0">Any</option>${[1, 3, 7, 14, 30].map((d) => `<option value="${d}" ${+fl.within === d ? "selected" : ""}>${d} day${d > 1 ? "s" : ""}</option>`).join("")}</select></div>
         <div class="field"><label>Minimum fit: <span id="minFitV">${fl.minFit}</span></label><input type="range" min="0" max="90" step="5" value="${fl.minFit}" data-f="minFit" style="--p:${(fl.minFit / 90) * 100}%"></div>
-        <div class="field"><label>Highest level to show</label><select data-f="maxLevel"><option value="any">Any level</option>${LEVELS.filter((l) => l.rank >= 1 && l.rank <= 5).map((l) => `<option value="${l.id}" ${fl.maxLevel === l.id ? "selected" : ""}>${{ entry: "Entry / junior only", mid: "Up to mid-level (hide senior+)", senior: "Up to senior (hide lead+)", lead: "Up to lead (hide directors+)", director: "Up to director (hide VP+)" }[l.id]}</option>`).join("")}</select></div>
         <div class="field"><label>Level options</label><div><label class="check" style="margin:0 0 4px"><input type="checkbox" data-f="hideIntern" ${fl.hideIntern ? "checked" : ""}>Hide internships</label><label class="check" style="margin:0" title="Many postings never state a level. Untick to hide them."><input type="checkbox" data-f="showUnknown" ${fl.showUnknown ? "checked" : ""}>Include jobs that don't say</label></div></div>
-        <div class="field"><label>Sort</label><select data-f="sort"><option value="fit">Best fit</option><option value="new" ${fl.sort === "new" ? "selected" : ""}>Newest</option></select></div>
         <div class="field" style="grid-column:span 2"><label>Filter text</label><input type="search" data-f="text" value="${esc(fl.text)}" placeholder="${esc(fh("filter"))}"></div>
       </div>
       <div class="row"><span class="small muted" id="shownCount"></span><span class="grow"></span><button class="btn small" id="verifyAll">Re-check all shown</button></div>
