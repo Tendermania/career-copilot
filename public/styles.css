@@ -589,3 +589,15 @@ img.logo { background: none; box-shadow: none; object-fit: contain; }
 .meter { height: 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
 .meter-fill { height: 100%; background: var(--accent); border-radius: 999px; }
 .meter-fill.low { background: var(--warn); }
+
+/* Several keys of one kind */
+.morekeys { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.linkbtn.plain { color: var(--accent); text-decoration: none; font-size: 13px; font-weight: 600; }
+.addkey { width: 100%; flex-wrap: nowrap; }
+.addkey input { flex: 1; min-width: 0; }
+.keylist { width: 100%; font-size: 13px; }
+.keylist summary { cursor: pointer; color: var(--muted); }
+.keylist ul { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+.keylist li { display: flex; align-items: center; gap: 8px; }
+.keylist li .linkbtn { margin-left: auto; }
+.webpick { margin: 10px 0 12px; }

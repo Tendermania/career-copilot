@@ -6,7 +6,8 @@ import path from "node:path";
 
 // Keep the test's data away from the real data folder. Must be set before the store is imported.
 process.env.CC_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cc-usage-"));
-const { recordCall, usageFor, outOfQuota } = await import("../lib/usage.js");
+const { recordCall, usageFor, outOfQuota, keyId } = await import("../lib/usage.js");
+const JS = `jsearch:${keyId("test-key")}`;
 const { searchJobs } = await import("../lib/jobs.js");
 
 test("quota headers from RapidAPI are kept and reported", () => {
@@ -56,13 +57,13 @@ test("JSearch searches record the headers, and stop calling once the plan is emp
     const r1 = await searchJobs({ queries: ["motion designer"], sources: ["jsearch"], maxAgeDays: 7 }, s, {});
     assert.equal(r1.status.jsearch.ok, true);
     assert.equal(r1.jobs[0].applyOptions[0].publisher, "LinkedIn");
-    assert.equal(usageFor("jsearch").remaining, 1);
+    assert.equal(usageFor(JS).remaining, 1);
 
     // The provider then says 0 left: the next search must not spend a request.
     globalThis.fetch = async () => { calls++; return new Response("{}", { status: 429, headers: { "x-ratelimit-requests-limit": "200", "x-ratelimit-requests-remaining": "0", "x-ratelimit-requests-reset": "86400" } }); };
     const r2 = await searchJobs({ queries: ["motion designer"], sources: ["jsearch"], maxAgeDays: 7 }, s, {});
     assert.equal(r2.status.jsearch.ok, false);
-    assert.equal(usageFor("jsearch").remaining, 0);
+    assert.equal(usageFor(JS).remaining, 0);
     const before = calls;
     const r3 = await searchJobs({ queries: ["motion designer"], sources: ["jsearch"], maxAgeDays: 7 }, s, {});
     assert.equal(calls, before, "no request is sent when the plan is out");

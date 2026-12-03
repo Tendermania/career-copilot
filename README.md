@@ -158,6 +158,13 @@ doesn't support them.
 Add studios you'd like to work at; the board name is the last part of their careers URL
 (for example `boards.greenhouse.io/figma` → `figma`).
 
+## Choosing the search, extra keys and company websites
+
+- **Pick the search per task.** When your AI isn't Claude, Company check, cover letter research, finding people and the web hunt each show a "Search with" row. It lists only the providers that are ready (a key saved, or DuckDuckGo). Tick one to use only it, or several: if the first fails or runs out, the next is tried. Your choice is remembered.
+- **RapidAPI Web Search.** A RapidAPI key also works as a search provider (Google results). Subscribe to the "Real-Time Web Search" API on RapidAPI first; the same key is used.
+- **More than one key of a kind.** In Settings, "＋ Add another key" under a RapidAPI, Brave, Tavily, Serper, Jooble or Findwork key. They are used in order, and when one runs out the next takes over. The JSearch usage card shows each key's requests left.
+- **Company website.** On Cover letters and Company check, paste the company's address. The app reads its home page and its About / Values / Culture pages itself, uses them alongside the web research, and falls back to them alone if search fails. "Use only this website" skips web search entirely.
+
 ## Networking
 
 **Importing LinkedIn connections.** On LinkedIn go to Me → Settings & Privacy → Data privacy →

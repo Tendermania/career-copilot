@@ -4,11 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { loadDotEnv, read, write, isAllowedKey, settings, DEFAULT_BOARDS } from "./lib/store.js";
+import { loadDotEnv, read, write, isAllowedKey, settings, keysFor, DEFAULT_BOARDS } from "./lib/store.js";
 import { analyze } from "./lib/ats.js";
 import { findAiTells, findSkills, norm, AI_TELLS } from "./lib/text.js";
 import { parseConnections, referralCandidates, keepSourced, overview, buildContext, matchCompany, rankConnections, leadQuality, RELATIONSHIPS, LEAD_STATUSES } from "./lib/network.js";
-import { usageFor } from "./lib/usage.js";
+import { usageFor, keyId } from "./lib/usage.js";
+import { readCompanySite } from "./lib/sitepage.js";
 import { searchJobs, verifyPosting, pruneClosed, assess, SOURCE_INFO, AGENCY_DIRECTORY } from "./lib/jobs.js";
 import { experienceYears } from "./lib/fit.js";
 import { parseUpload, resumeToDocx, coverLetterToDocx, resumeToText } from "./lib/files.js";
@@ -16,7 +17,7 @@ import { analyzeLayout, reconcileLayout, textLines } from "./lib/layout.js";
 import { buildEvidence, evidenceForPrompt, verifyEvaluation } from "./lib/evidence.js";
 import { tasks, aiStatus, requireAi, listLocalModels } from "./lib/ai.js";
 import { COMPAT, fieldsFor, providerList } from "./lib/providers.js";
-import { SEARCH_PROVIDERS, searchOrder, searchHealth, siteDomains } from "./lib/search.js";
+import { SEARCH_PROVIDERS, searchOrder, searchHealth, siteDomains, withSearchChoice } from "./lib/search.js";
 import { APP_DIR, IS_SEA, embedded } from "./lib/paths.js";
 import { PRESETS, suggestFromText, toFocus } from "./lib/focus.js";
 import { searchHidden, aiToJobs, HIDDEN_SOURCES } from "./lib/hidden.js";
@@ -69,6 +70,7 @@ function publicSettings() {
     out[`${k}Set`] = !!s[k];
     out[`${k}FromEnv`] = !!s[k] && !saved[k];
   }
+  out.extraKeys = Object.fromEntries(Object.entries(s.extraKeys || {}).map(([f, list]) => [f, (list || []).map(mask)]));
   out.defaultBoards = DEFAULT_BOARDS;
   return out;
 }
@@ -105,12 +107,22 @@ function activeResume() {
   return (r.items || []).find((x) => x.id === r.activeId) || (r.items || [])[0] || null;
 }
 
+/** RapidAPI quota per saved key (from RapidAPI's own headers), plus a total for the Jobs page. */
+function usageStatus(s) {
+  const keys = keysFor(s, "rapidApiKey");
+  if (!keys.length) return {};
+  const per = keys.map((k, i) => ({ label: mask(k), primary: i === 0, ...usageFor(`jsearch:${keyId(k)}`) }));
+  const known = per.filter((p) => p.known);
+  const sum = (f) => known.reduce((t, p) => t + (p[f] || 0), 0);
+  return { jsearch: { keys: per, known: known.length > 0, limit: sum("limit"), remaining: sum("remaining"), used: sum("used"), monthCalls: per.reduce((t, p) => t + (p.monthCalls || 0), 0), resetAt: known.map((p) => p.resetAt).filter(Boolean).sort()[0] || null, at: known.map((p) => p.at).filter(Boolean).sort().pop() || null } };
+}
+
 function sourcesStatus() {
   const s = settings();
   const active = {
     jooble: !!s.joobleApiKey,
     findwork: !!s.findworkApiKey,
-    jsearch: !!s.rapidApiKey,
+    jsearch: keysFor(s, "rapidApiKey").length > 0,
     usajobs: !!(s.usajobsKey && s.usajobsEmail),
     web: aiStatus(s).ready && aiStatus(s).webSearch,
     greenhouse: (s.greenhouseBoards || []).length > 0,
@@ -315,7 +327,7 @@ route("GET", /^\/api\/status$/, () => {
     agencies: AGENCY_DIRECTORY,
     searchProviders: Object.entries(SEARCH_PROVIDERS).map(([id, p]) => ({ id, label: p.label, note: p.note, help: p.help || "", keyed: p.keyed, keyField: p.keyField || "" })),
     searchOrder: searchOrder(s),
-    usage: s.rapidApiKey ? { jsearch: usageFor("jsearch") } : {},
+    usage: usageStatus(s),
     searchHealth: searchHealth(),
     aiTells: AI_TELLS,
     version: VERSION,
@@ -328,6 +340,33 @@ route("POST", /^\/api\/local\/models$/, async (req, m, body) => {
   // An unchanged (masked) key from the form means "use the saved one".
   const key = typeof body.apiKey === "string" && !body.apiKey.includes("••") ? body.apiKey : s.localApiKey;
   return listLocalModels(body.baseUrl || s.localBaseUrl, key);
+});
+
+// More than one key of the same kind (for example a second RapidAPI key). They are used in order; when one runs out the next is tried.
+const MULTI_KEY_FIELDS = ["rapidApiKey", "braveApiKey", "tavilyApiKey", "serperApiKey", "joobleApiKey", "findworkApiKey"];
+route("POST", /^\/api\/keys\/add$/, (req, m, body) => {
+  const { field } = body || {};
+  const value = String(body?.value || "").trim();
+  if (!MULTI_KEY_FIELDS.includes(field)) throw fail(400, "That kind of key can't have extras.");
+  if (!value || value.includes("••")) throw fail(400, "Paste the new key first.");
+  if (keysFor(settings(), field).includes(value)) throw fail(400, "That key is already saved.");
+  const saved = read("settings", {}) || {};
+  const extra = { ...(saved.extraKeys || {}) };
+  extra[field] = [...(extra[field] || []), value];
+  write("settings", { ...saved, extraKeys: extra });
+  return { ok: true, count: keysFor(settings(), field).length };
+});
+route("POST", /^\/api\/keys\/remove$/, (req, m, body) => {
+  const { field, index } = body || {};
+  if (!MULTI_KEY_FIELDS.includes(field)) throw fail(400, "Unknown key type.");
+  const saved = read("settings", {}) || {};
+  const extra = { ...(saved.extraKeys || {}) };
+  const list = [...(extra[field] || [])];
+  if (!Number.isInteger(index) || index < 0 || index >= list.length) throw fail(400, "No such key.");
+  list.splice(index, 1);
+  if (list.length) extra[field] = list; else delete extra[field];
+  write("settings", { ...saved, extraKeys: extra });
+  return { ok: true };
 });
 
 route("GET", /^\/api\/sources$/, () => ({ sources: sourcesStatus() }));
@@ -418,6 +457,25 @@ route("POST", /^\/api\/hidden\/search$/, async (req, m, body) => {
 });
 route("GET", /^\/api\/hidden\/sources$/, () => ({ sources: HIDDEN_SOURCES }));
 
+/**
+ * If the request carries a company website, read it and hand its text to the task (input.siteText).
+ * An unreadable site is reported back but doesn't stop a normal web search, unless the person asked for site-only.
+ */
+async function loadSite(input) {
+  const out = { sources: [], error: "" };
+  if (!String(input.companyUrl || "").trim()) { delete input.siteOnly; return out; }
+  try {
+    const site = await readCompanySite(input.companyUrl);
+    input.siteText = site.text;
+    out.sources = site.pages.map((p) => ({ title: p.title || p.url, url: p.url }));
+  } catch (e) {
+    out.error = String(e.message || e);
+    if (input.siteOnly) throw fail(400, `Couldn't read that website: ${out.error}`, "SITE_UNREADABLE");
+    delete input.siteOnly;
+  }
+  return out;
+}
+
 route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
   const name = m[1];
   const fn = tasks[name];
@@ -437,9 +495,10 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
     const cache = read("companies", {}) || {};
     const ck = key(input.company);
     const hit = cache[ck];
-    if (hit && !input.refresh && Date.now() - new Date(hit.fetchedAt).getTime() < COMPANY_TTL) return { ...hit, cached: true };
+    if (hit && !input.refresh && !input.companyUrl && Date.now() - new Date(hit.fetchedAt).getTime() < COMPANY_TTL) return { ...hit, cached: true };
+    const site = await loadSite(input);
     const r = await fn(input);
-    const entry = { data: r.data, sources: r.sources, fetchedAt: new Date().toISOString(), model: r.model };
+    const entry = { data: r.data, sources: [...(r.sources || []), ...site.sources], fetchedAt: new Date().toISOString(), model: r.model, ...(input.companyUrl ? { siteUrl: String(input.companyUrl).trim() } : {}), ...(site.error ? { siteError: site.error } : {}), ...(r.fellBackToSite ? { fellBackToSite: r.fellBackToSite } : {}) };
     write("companies", { ...(read("companies", {}) || {}), [ck]: entry });
     return { ...entry, cached: false, usage: r.usage };
   }
@@ -448,9 +507,10 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
     const cache = read("briefs", {}) || {};
     const ck = key(input.company);
     const hit = cache[ck];
-    if (hit && !input.refresh && Date.now() - new Date(hit.fetchedAt).getTime() < COMPANY_TTL) return { ...hit, cached: true };
+    if (hit && !input.refresh && !input.companyUrl && Date.now() - new Date(hit.fetchedAt).getTime() < COMPANY_TTL) return { ...hit, cached: true };
+    const site = await loadSite(input);
     const r = await fn(input);
-    const entry = { data: r.data, sources: r.sources, fetchedAt: new Date().toISOString(), model: r.model };
+    const entry = { data: r.data, sources: [...(r.sources || []), ...site.sources], fetchedAt: new Date().toISOString(), model: r.model, ...(input.companyUrl ? { siteUrl: String(input.companyUrl).trim() } : {}), ...(site.error ? { siteError: site.error } : {}), ...(r.fellBackToSite ? { fellBackToSite: r.fellBackToSite } : {}) };
     write("briefs", { ...cache, [ck]: entry });
     return { ...entry, cached: false, usage: r.usage };
   }
@@ -705,7 +765,7 @@ async function handle(req, res) {
   const started = Date.now();
   try {
     const body = ["POST", "PUT"].includes(req.method) ? await readBody(req) : {};
-    const out = await r.fn(req, url.pathname.match(r.pattern), body);
+    const out = await withSearchChoice(body?.webProviders, () => r.fn(req, url.pathname.match(r.pattern), body));
     if (out && out.__raw) return send(res, 200, out.__raw, out.headers);
     send(res, 200, out ?? null);
   } catch (e) {

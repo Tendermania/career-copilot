@@ -187,8 +187,36 @@ function fillSlot(el) {
 }
 const refreshSlot = (k) => $$(`[data-slot="${k}"]`).forEach(fillSlot);
 
+// ---- Which web search API a search-backed feature uses. Only providers with a key (or no key needed) are listed. ----
+// Shown only when the AI does not search by itself (Claude does) and more than one provider is ready.
+function webPick() {
+  const ready = S.status.searchOrder || [];
+  const sel = S.ui.webPick || (S.ui.webPick = ls.get("webPick", null));
+  if (!Array.isArray(sel)) return undefined;
+  const ok = ready.filter((id) => sel.includes(id));
+  return ok.length && ok.length < ready.length ? ok : undefined; // undefined = use the order saved in Settings
+}
+function webPickerHTML() {
+  const ready = S.status.searchOrder || [];
+  if ((S.status.ai?.provider || "claude") === "claude" || ready.length < 2) return "";
+  const labels = Object.fromEntries((S.status.searchProviders || []).map((x) => [x.id, x.label.replace(/ \(.*\)$/, "")]));
+  const sel = webPick() || ready;
+  return `<div class="field webpick"><label>Search with <span class="hint">tick one to use only that, or several: if one fails the next is tried</span></label>
+    <div class="checks">${ready.map((id) => `<label class="check"><input type="checkbox" data-webpick="${id}" ${sel.includes(id) ? "checked" : ""}>${esc(labels[id] || id)}</label>`).join("")}</div></div>`;
+}
+document.addEventListener("change", (e) => {
+  const t = e.target.closest?.("[data-webpick]");
+  if (!t) return;
+  const boxes = [...document.querySelectorAll("[data-webpick]")];
+  let ids = boxes.filter((b) => b.checked).map((b) => b.dataset.webpick);
+  if (!ids.length) { t.checked = true; ids = [t.dataset.webpick]; toast("Keep at least one search source ticked.", "bad"); }
+  S.ui.webPick = ids; ls.set("webPick", ids);
+  boxes.forEach((b) => (b.checked = ids.includes(b.dataset.webpick)));
+});
+
 async function runAI(key, task, body, { label = "Claude is working…", expect = 60, onDone } = {}) {
   if (S.pending[key]) return;
+  { const wp = webPick(); if (wp) body = { ...body, webProviders: wp }; }
   if (!S.status.aiReady) {
     S.errors[key] = Object.assign(new Error("No API key"), { code: "NO_API_KEY" });
     refreshSlot(key);
@@ -1642,7 +1670,7 @@ async function runSearch() {
   refreshSlot(key);
   updateNavBusy();
   try {
-    const r = await api("POST", "/api/jobs/search", { queries: csv(f.queries), location: f.location, remoteOnly: f.remoteOnly, maxAgeDays: Number(f.maxAgeDays), types: f.types, gigs: !!f.gigs, sources: f.sources, webProviders: web && f.webProviders?.length ? f.webProviders : undefined }, { signal: ctrl.signal });
+    const r = await api("POST", "/api/jobs/search", { queries: csv(f.queries), location: f.location, remoteOnly: f.remoteOnly, maxAgeDays: Number(f.maxAgeDays), types: f.types, gigs: !!f.gigs, sources: f.sources, webProviders: web ? webPick() : undefined }, { signal: ctrl.signal });
     refreshStatus().catch(() => {}); // updates the "requests left" numbers
     r.at = new Date().toISOString();
     S.results.jobs = r;
@@ -1874,6 +1902,7 @@ function hiddenHTML() {
     </div>
     <div class="row" style="margin-bottom:6px">${HID_SOURCES.map(([id, n, note]) => `<label class="check" title="${esc(note)}"><input type="checkbox" name="sources" value="${id}" ${h.sources.includes(id) ? "checked" : ""}>${n}</label>`).join("")}
       <label class="check" title="${web ? `${S.status.ai?.provider === "claude" ? "Claude" : "Your AI"} searches the open web for obscure postings: forums, social posts, studio pages, newsletters. Takes 1-2 minutes and uses AI credits.` : "Needs an AI key, and for non-Claude AIs a working web search (Settings)."}" style="${web ? "" : "opacity:.55"}"><input type="checkbox" name="sources" value="ai" ${h.sources.includes("ai") && web ? "checked" : ""} ${web ? "" : "disabled"}>✨ AI web hunt <span class="hint">${web ? (S.status.ai?.provider === "claude" ? "(Claude)" : "(AI + web search)") : "(needs setup)"}</span></label></div>
+    ${h.sources.includes("ai") ? webPickerHTML() : ""}
     <div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Hunt for hidden opportunities</button><button class="btn ghost" type="button" id="hidReset">Reset to focus</button></div>
   </form>
   <div style="margin-top:14px">${slotHTML("hidden")}</div>`;
@@ -1885,7 +1914,7 @@ async function runHidden() {
   S.pending[key] = { label: ai ? "Reading Hacker News and Mastodon, and Claude is searching the open web…" : "Reading Hacker News and Mastodon…", expect: ai ? 90 : 20, t0: Date.now(), ctrl };
   delete S.errors[key]; refreshSlot(key); updateNavBusy();
   try {
-    const r = await api("POST", "/api/hidden/search", { queries: csv(h.queries), maxAgeDays: Number(h.maxAgeDays), sources: h.sources }, { signal: ctrl.signal });
+    const r = await api("POST", "/api/hidden/search", { queries: csv(h.queries), maxAgeDays: Number(h.maxAgeDays), sources: h.sources, webProviders: ai ? webPick() : undefined }, { signal: ctrl.signal });
     S.results.hidden = r; S.ui.lastHidden = { at: r.at, jobs: r.jobs.slice(0, 100).map((j) => ({ ...j, description: j.description.slice(0, 1500) })) }; ls.set("lastHidden", S.ui.lastHidden);
   } catch (e) { if (e.name !== "AbortError") S.errors[key] = e; } finally { delete S.pending[key]; refreshSlot(key); updateNavBusy(); }
 }
@@ -1923,14 +1952,10 @@ function searchSourcesHTML(f) {
   const ready = (S.status.sources || []).filter((x) => x.active && x.enabled !== false);
   const u = S.status.usage?.jsearch;
   const note = (x) => x.id === "web" ? "uses AI credit" : x.id === "jsearch" ? (u?.known ? `${u.remaining} of ${u.limit} requests left` : "uses your RapidAPI requests") : "";
-  const wp = S.status.searchOrder || [];
-  const labels = Object.fromEntries((S.status.searchProviders || []).map((p) => [p.id, p.label.replace(/ \(.*\)$/, "")]));
-  f.webProviders ||= [...wp];
-  const showWeb = f.sources.includes("web") && (S.status.ai?.provider || "claude") !== "claude" && wp.length > 1;
   return `<div class="field" style="margin-top:6px"><label>Search with <span class="hint">only sources that are ready to use are listed. Tick as many as you like</span></label>
     <div class="checks wide">${ready.map((x) => `<label class="check" title="${esc(x.note)}"><input type="checkbox" name="sources" value="${x.id}" ${f.sources.includes(x.id) ? "checked" : ""}><span>${esc(x.name)}${note(x) ? ` <span class="hint">(${esc(note(x))})</span>` : ""}</span></label>`).join("")}</div>
     <div class="row" style="margin-top:8px;gap:6px"><span class="small muted">Quick pick:</span><button type="button" class="btn small" data-srcset="all">All boards</button><button type="button" class="btn small" data-srcset="free">Free, no key</button><button type="button" class="btn small" data-srcset="keyed">Only my keyed ones</button></div>
-    ${showWeb ? `<div style="margin-top:12px"><label>Web search through <span class="hint">tick one or several; they are tried in this order</span></label><div class="checks">${wp.map((id) => `<label class="check"><input type="checkbox" name="webProviders" value="${id}" ${f.webProviders.includes(id) ? "checked" : ""}>${esc(labels[id] || id)}</label>`).join("")}</div></div>` : ""}
+    ${f.sources.includes("web") ? webPickerHTML() : ""}
   </div>`;
 }
 
@@ -1969,7 +1994,7 @@ view("jobs", "Jobs", (main, params) => {
   if (!form) return;
   form.addEventListener("change", () => {
     const fd = new FormData(form);
-    Object.assign(f, { queries: fd.get("queries"), location: fd.get("location"), remoteOnly: !!fd.get("remoteOnly"), gigs: !!fd.get("gigs"), maxAgeDays: fd.get("maxAgeDays"), types: fd.getAll("types"), sources: fd.getAll("sources"), ...(form.querySelector('[name="webProviders"]') ? { webProviders: fd.getAll("webProviders") } : {}) });
+    Object.assign(f, { queries: fd.get("queries"), location: fd.get("location"), remoteOnly: !!fd.get("remoteOnly"), gigs: !!fd.get("gigs"), maxAgeDays: fd.get("maxAgeDays"), types: fd.getAll("types"), sources: fd.getAll("sources") });
   });
   form.addEventListener("change", (e) => { if (e.target.name === "sources" && e.target.value === "web") rerender(); });
   $$("[data-srcset]", form).forEach((b) => b.addEventListener("click", () => {
@@ -2044,6 +2069,8 @@ view("companies", "Companies", (main, params) => {
   <div class="card"><div class="grid cols-3">
     <div class="field"><label>Company</label><input type="text" id="coName" value="${esc(S.ui.company || "")}" placeholder="e.g. Buck, Duolingo"></div>
     <div class="field"><label>Role <span class="hint">optional</span></label><input type="text" id="coRole" value="${esc(S.ui.companyRole || "")}"></div>
+    <div class="field" style="grid-column:1 / -1"><label>Company website <span class="hint">optional: I read its About / Values pages myself, as well as or instead of searching</span></label><div class="row" style="flex-wrap:nowrap"><input type="text" id="coUrl" value="${esc(S.ui.companyUrl || "")}" placeholder="acme.com"><label class="check" style="margin:0;white-space:nowrap"><input type="checkbox" id="coSiteOnly" ${S.ui.companySiteOnly ? "checked" : ""}>Only this site</label></div></div>
+    <div style="grid-column:1 / -1">${webPickerHTML()}</div>
     <div class="field" style="align-self:end"><div class="row"><button class="btn primary" id="coRun"><span class="ai-dot"></span>Research</button><label class="check" style="margin:0"><input type="checkbox" id="coFresh">Ignore cache</label></div></div>
   </div></div>
   <div style="margin-top:14px">${slotHTML("company")}</div>
@@ -2053,7 +2080,8 @@ view("companies", "Companies", (main, params) => {
     if (!company) return toast("Enter a company name.", "bad");
     S.ui.company = company;
     S.ui.companyRole = $("#coRole").value.trim();
-    runAI("company", "companyResearch", { company, role: S.ui.companyRole, refresh }, {
+    S.ui.companyUrl = $("#coUrl").value.trim(); S.ui.companySiteOnly = $("#coSiteOnly").checked;
+    runAI("company", "companyResearch", { company, role: S.ui.companyRole, refresh, companyUrl: S.ui.companyUrl, siteOnly: !!(S.ui.companySiteOnly && S.ui.companyUrl) }, {
       label: `Researching ${company} across review sites and news…`, expect: 90,
       onDone: async () => { S.companies = (await api("GET", "/api/state/companies").catch(() => S.companies)) || {}; },
     });
@@ -2075,7 +2103,7 @@ slots.company = {
   render: (r) => {
     const d = r.data || {};
     if (d.raw) return `<div class="card"><p class="small muted">Claude's notes (couldn't be structured):</p><div class="out-block" contenteditable="true">${esc(d.raw)}</div>${sourcesHTML(r.sources)}</div>`;
-    return `<div class="card"><div class="card-head"><h2>${esc(d.company)}</h2><span class="muted small">${esc([d.industry, d.size, d.headquarters].filter(Boolean).join(" · "))}</span><span class="spacer"></span><span class="badge">${r.cached ? `cached ${ago(r.fetchedAt)}` : "fresh"}</span></div>
+    return `${siteNoticeHTML(r)}<div class="card"><div class="card-head"><h2>${esc(d.company)}</h2><span class="muted small">${esc([d.industry, d.size, d.headquarters].filter(Boolean).join(" · "))}</span><span class="spacer"></span><span class="badge">${r.cached ? `cached ${ago(r.fetchedAt)}` : "fresh"}</span></div>
       <p contenteditable="true">${esc(d.oneLiner)}</p>
       ${d.ratings?.length ? `<div class="table-wrap"><table><thead><tr><th>Source</th><th>Rating</th><th>Reviews</th></tr></thead><tbody>${d.ratings.map((x) => `<tr><td>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.source)}</a>` : esc(x.source)}</td><td><b>${esc(x.rating)}</b></td><td>${esc(x.reviews)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted small">No ratings found.</p>`}
       <div class="grid cols-2" style="margin-top:12px"><div><h4>Pros</h4>${editableList(d.pros)}</div><div><h4>Cons</h4>${editableList(d.cons)}</div></div>
@@ -2649,6 +2677,7 @@ function referralResultsHTML() {
 function referralTabHTML() {
   const web = S.status.ai?.webSearch && S.status.aiReady;
   return `<div class="split"><div class="stack"><div class="card"><h2>1. Which job?</h2>${jobPickerHTML("net", { compact: true })}
+      ${web ? webPickerHTML() : ""}
       ${web ? `<label class="check"><input type="checkbox" id="refWeb" ${S.ui.refWeb === false ? "" : "checked"}>Also search the web for people in my field who work there <span class="hint">(AI, uses Claude's web search)</span></label>` : `<p class="small muted">Web search for people is off with ${esc(S.status.ai?.label || "this AI")}${S.status.aiReady ? "" : " (no AI connected yet)"}. Your connections, leads and search links still work.</p>`}
       <div class="row" style="margin-top:8px"><button class="btn primary" id="refFind">Find people who can refer me</button></div>
       <p class="small muted" style="margin-bottom:0">Step 2: tick the people you want. Step 3: draft all their messages at once. You copy and send each one yourself; nothing is sent for you.</p></div>
@@ -2865,6 +2894,9 @@ view("cover", "Cover Letters", (main) => {
       <div class="field"><label>Why this job?<span class="hint block">Your hook: a project of theirs, a connection, a reason</span></label><textarea data-co="hook" style="min-height:70px">${esc(o.hook)}</textarea></div>
       ${S.profile.interests?.length ? `<label>Weave in my interests <span class="hint">only where they honestly connect</span></label><div class="checks" style="margin-bottom:12px">${S.profile.interests.map((i) => `<label class="check"><input type="checkbox" data-ci="${esc(i.id)}" ${(o.interestIds || []).includes(i.id) ? "checked" : ""}>${esc(i.title)}</label>`).join("")}</div>` : `<p class="small muted"><a href="#/interests">Add interests</a> to weave your own story into letters.</p>`}
       <div class="field"><label>Anything else <span class="hint">optional</span></label><input type="text" data-co="notes" value="${esc(o.notes)}" placeholder="Mention I can start in January"></div>
+      <div class="field"><label>Company website <span class="hint">optional: I read its About / Values pages myself</span></label><input type="text" data-co="companyUrl" value="${esc(o.companyUrl || "")}" placeholder="acme.com or acme.com/about"><div class="hint">Use this when searching can't find the company, or to make sure the letter reflects what they say about themselves. It's used together with the web research, and on its own if the search fails.</div></div>
+      <label class="check" style="margin-bottom:12px"><input type="checkbox" data-co-siteonly ${o.siteOnly ? "checked" : ""}>Use only this website (skip web search)</label>
+      ${webPickerHTML()}
       <label class="check" style="margin-bottom:12px"><input type="checkbox" data-co-research ${o.research === false ? "" : "checked"}>Research the company's values and recent work first, and use it</label><p class="small muted" style="margin:-8px 0 12px 26px">A quick web search using the company name above. Results are saved for 14 days, and you can untick anything you don't want used.</p>
       <div class="row"><button class="btn primary" id="clRun"><span class="ai-dot"></span>Write cover letter</button><button class="btn" id="clResearch">Research only</button></div></div>
     ${slotHTML("brief")}
@@ -2876,6 +2908,7 @@ view("cover", "Cover Letters", (main) => {
   main.addEventListener("change", (e) => {
     if (e.target.dataset.co) o[e.target.dataset.co] = e.target.value;
     if (e.target.matches("[data-co-research]")) o.research = e.target.checked;
+    if (e.target.matches("[data-co-siteonly]")) o.siteOnly = e.target.checked;
     if (e.target.dataset.ci) { const set = new Set(o.interestIds || []); e.target.checked ? set.add(e.target.dataset.ci) : set.delete(e.target.dataset.ci); o.interestIds = [...set]; }
   });
   // Returns the research to use for this letter (cached per company), or null if skipped or unavailable.
@@ -2883,9 +2916,10 @@ view("cover", "Cover Letters", (main) => {
     const company = (S.ui.job.company || "").trim();
     if (!company) { toast("Add the company name first so I know who to research.", "bad"); return null; }
     const have = S.results.brief;
-    if (!force && have?.data && String(have.data.company || "").toLowerCase().includes(company.toLowerCase().slice(0, 12))) return have.data;
+    const url = (o.companyUrl || "").trim();
+    if (!force && have?.data && (have.siteUrl || "") === url && String(have.data.company || "").toLowerCase().includes(company.toLowerCase().slice(0, 12))) return have.data;
     S.ui.briefOff = [];
-    await runAI("brief", "companyBrief", { company, role: S.ui.job.title, refresh: force }, { label: `Researching ${company}'s values and recent work…`, expect: 60 });
+    await runAI("brief", "companyBrief", { company, role: S.ui.job.title, refresh: force, companyUrl: url, siteOnly: !!(o.siteOnly && url) }, { label: url && o.siteOnly ? `Reading ${url}…` : `Researching ${company}'s values and recent work…`, expect: 60 });
     return S.results.brief?.data?.hooks ? S.results.brief.data : null;
   };
   const withHooks = (b) => (b ? { ...b, hooks: (b.hooks || []).filter((_, i) => !(S.ui.briefOff || []).includes(i)) } : null);
@@ -2894,7 +2928,7 @@ view("cover", "Cover Letters", (main) => {
     if (!hasJob()) return toast("Paste the job description first.", "bad");
     S.ui.coverDocId = null;
     let brief = null;
-    if (o.research !== false && (S.ui.job.company || "").trim()) {
+    if ((o.research !== false || (o.companyUrl || "").trim()) && (S.ui.job.company || "").trim()) {
       brief = await getBrief(false);
       if (!brief) toast("Couldn't research the company, so the letter is written without it.", "bad");
     }
@@ -3038,13 +3072,21 @@ slots.cover = {
     }));
   },
 };
+function siteNoticeHTML(r) {
+  const out = [];
+  if (r.siteError) out.push(`<div class="notice warn small" style="margin-top:12px"><div class="grow">Couldn't read the company website you gave (${esc(r.siteError)}). This used web search only.</div></div>`);
+  if (r.fellBackToSite) out.push(`<div class="notice info small" style="margin-top:12px"><div class="grow">Web search failed (${esc(r.fellBackToSite)}), so this is based on the company website you gave.</div></div>`);
+  return out.join("");
+}
+
 slots.brief = {
   render: (r) => {
     const d = r.data;
     if (!d || d.raw) return `<div class="notice warn small" style="margin-top:12px">Couldn't read the research results. Try again, or write the letter without it.</div>`;
     const off = S.ui.briefOff || [];
+    const siteNotes = siteNoticeHTML(r);
     const link = (u) => (/^https?:\/\//.test(u || "") ? ` <a href="${esc(u)}" target="_blank" rel="noopener" class="small">source</a>` : "");
-    return `<div class="card" style="margin-top:14px"><div class="card-head"><h2>${esc(d.company)}: what I found</h2><span class="spacer"></span>${r.cached ? `<span class="badge">saved ${esc(fmtDate(r.fetchedAt))}</span>` : ""}<button class="btn small ghost" id="briefRefresh">Refresh</button></div>
+    return `${siteNotes}<div class="card" style="margin-top:14px"><div class="card-head"><h2>${esc(d.company)}: what I found</h2><span class="spacer"></span>${r.cached ? `<span class="badge">saved ${esc(fmtDate(r.fetchedAt))}</span>` : ""}<button class="btn small ghost" id="briefRefresh">Refresh</button></div>
       <p>${esc(d.whatTheyDo)}</p>
       ${d.mission && !/^not found/i.test(d.mission) ? `<h4>Mission</h4><p class="small">${esc(d.mission)}</p>` : ""}
       ${d.values?.length ? `<h4>Values they state</h4><ul class="list">${d.values.map((v) => `<li><b>${esc(v.value)}</b><div class="small muted">${esc(v.evidence)}${link(v.source)}</div></li>`).join("")}</ul>` : `<p class="small muted">No stated values found.</p>`}
@@ -3448,7 +3490,7 @@ view("library", "Library", (main) => {
 function searchRowsHTML(s, keyField) {
   const all = S.status.searchProviders || [];
   const saved = Array.isArray(s.searchProviders) && s.searchProviders.length ? s.searchProviders : null;
-  const first = saved || ["brave", "tavily", "serper", "duckduckgo"];
+  const first = saved || ["brave", "tavily", "serper", "rapidweb", "duckduckgo"];
   const ids = [...first.filter((id) => all.some((p) => p.id === id)), ...all.map((p) => p.id).filter((id) => !first.includes(id))];
   const health = S.status.searchHealth || {};
   return ids.map((id) => {
@@ -3460,7 +3502,7 @@ function searchRowsHTML(s, keyField) {
       ${h ? `<span class="badge warn" title="The app will try it again later">paused: ${esc(h.why)}</span>` : ""}
       <span class="grow"></span>
       <button type="button" class="btn small ghost" data-smove="-1" aria-label="Try earlier">↑</button><button type="button" class="btn small ghost" data-smove="1" aria-label="Try later">↓</button></div>
-      ${p.keyed ? keyField(p.keyField, `${p.label} key`, esc(p.note), p.help) : `<div class="hint">${esc(p.note)}</div>`}</div>`;
+      ${p.keyed && p.keyField !== "rapidApiKey" ? keyField(p.keyField, `${p.label} key`, esc(p.note), p.help) : `<div class="hint">${esc(p.note)}${p.keyField === "rapidApiKey" ? ` <a href="${esc(p.help)}" target="_blank" rel="noopener">open the API page ↗</a>${s.rapidApiKeySet ? "" : " Add a RapidAPI key under Job search keys first."}` : ""}</div>`}</div>`;
   }).join("");
 }
 
@@ -3468,13 +3510,17 @@ function searchRowsHTML(s, keyField) {
 function usageCardHTML() {
   const u = S.status.usage?.jsearch;
   if (!u) return "";
-  const pct = u.known && u.limit ? Math.min(100, Math.round((u.used / u.limit) * 100)) : 0;
-  const low = u.known && u.limit && u.remaining / u.limit <= 0.2;
-  return `<div class="card"><h2>JSearch usage <span class="hint">your RapidAPI plan</span></h2>
-    ${u.known ? `<div class="meter"><div class="meter-fill ${low ? "low" : ""}" style="width:${pct}%"></div></div>
-      <p style="margin:8px 0 0"><b>${u.remaining.toLocaleString()}</b> of ${u.limit.toLocaleString()} requests left${u.resetAt ? ` · resets ${new Date(u.resetAt).toLocaleDateString()}` : ""}</p>
+  const bar = (k) => {
+    const pct = k.known && k.limit ? Math.min(100, Math.round((k.used / k.limit) * 100)) : 0;
+    const low = k.known && k.limit && k.remaining / k.limit <= 0.2;
+    return `<div class="meter"><div class="meter-fill ${low ? "low" : ""}" style="width:${pct}%"></div></div>`;
+  };
+  const many = u.keys.length > 1;
+  return `<div class="card"><h2>JSearch usage <span class="hint">your RapidAPI plan${many ? "s" : ""}</span></h2>
+    ${u.known ? `${bar(u)}<p style="margin:8px 0 0"><b>${u.remaining.toLocaleString()}</b> of ${u.limit.toLocaleString()} requests left${many ? " across your keys" : ""}${u.resetAt ? ` · next reset ${new Date(u.resetAt).toLocaleDateString()}` : ""}</p>
       <p class="small muted" style="margin:4px 0 0">Reported by RapidAPI${u.at ? ` ${ago(u.at)}` : ""}, on your last search that used JSearch. It updates each time you search with it.</p>`
     : `<p style="margin-top:0">No usage numbers yet. RapidAPI reports your remaining requests with every response, so run one search with JSearch ticked and this fills in.</p>`}
+    ${many ? `<details class="keylist" style="margin-top:10px"><summary>Each key</summary><ul>${u.keys.map((k, i) => `<li style="display:block"><code>${esc(k.label)}</code> ${k.primary ? '<span class="badge">main</span>' : ""} <span class="small muted">${k.known ? `${k.remaining.toLocaleString()} of ${k.limit.toLocaleString()} left` : "no numbers yet"} · ${k.monthCalls} sent this month</span>${k.known ? bar(k) : ""}</li>`).join("")}</ul></details>` : ""}
     <p class="small muted" style="margin:8px 0 0">This app has sent <b>${u.monthCalls}</b> JSearch request${u.monthCalls === 1 ? "" : "s"} this month from this computer. Each search costs 1 request. Use of the same key from anywhere else isn't in that count.</p></div>`;
 }
 
@@ -3499,8 +3545,16 @@ view("settings", "Settings", async (main) => {
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}<div class="loading"><div class="spinner"></div>Loading…</div>`;
   let s;
   try { s = await api("GET", "/api/state/settings"); await refreshStatus().catch(() => {}); } catch (e) { main.innerHTML = errorHTML(e); return; }
+  const MULTI = ["rapidApiKey", "braveApiKey", "tavilyApiKey", "serperApiKey", "joobleApiKey", "findworkApiKey"];
+  const moreKeys = (k, label) => {
+    if (!MULTI.includes(k) || !s[`${k}Set`]) return "";
+    const extra = (s.extraKeys || {})[k] || [];
+    return `<div class="morekeys">${extra.length ? `<details class="keylist"><summary>${extra.length + 1} keys saved. They're used in this order; when one runs out the next is tried</summary><ul><li><code>${esc(s[k])}</code> <span class="badge">main</span></li>${extra.map((m, i) => `<li><code>${esc(m)}</code><button type="button" class="linkbtn" data-keyrm="${k}:${i}">Remove</button></li>`).join("")}</ul></details>` : ""}
+      <button type="button" class="linkbtn plain" data-keyadd="${k}">＋ Add another key</button>
+      <div class="row addkey" data-addrow="${k}" hidden><input type="password" data-addinput="${k}" autocomplete="off" placeholder="Paste another key"><button type="button" class="btn small primary" data-keysave="${k}">Add</button></div></div>`;
+  };
   const keyField = (k, label, hint, href) => `<div class="field"><div class="keyhead"><label>${label} ${href ? `<a class="hint" href="${href}" target="_blank" rel="noopener">get one ↗</a>` : ""}</label>${s[`${k}Set`] && !s[`${k}FromEnv`] ? `<button type="button" class="linkbtn" data-clear="${k}">Remove</button>` : ""}</div>
-    <input type="password" name="${k}" autocomplete="off" placeholder="${s[`${k}Set`] ? `Saved: ${esc(s[k])}${s[`${k}FromEnv`] ? " (from .env)" : ""}` : "Not set"}">${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+    <input type="password" name="${k}" autocomplete="off" placeholder="${s[`${k}Set`] ? `Saved: ${esc(s[k])}${s[`${k}FromEnv`] ? " (from .env)" : ""}` : "Not set"}">${moreKeys(k, label)}${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
   const theme = ls.get("theme", "system");
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}
   <form id="setForm" class="stack" autocomplete="off">
@@ -3569,7 +3623,17 @@ view("settings", "Settings", async (main) => {
       rerender();
     } catch (err) { toast(err.message, "bad"); }
   });
+  main.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("[data-addinput]")) { e.preventDefault(); main.querySelector(`[data-keysave="${e.target.dataset.addinput}"]`).click(); } });
   main.addEventListener("click", async (e) => {
+    const ka = e.target.closest("[data-keyadd]");
+    if (ka) { const row = main.querySelector(`[data-addrow="${ka.dataset.keyadd}"]`); row.hidden = !row.hidden; if (!row.hidden) row.querySelector("input").focus(); }
+    const ks = e.target.closest("[data-keysave]");
+    if (ks) {
+      const input = main.querySelector(`[data-addinput="${ks.dataset.keysave}"]`);
+      try { await api("POST", "/api/keys/add", { field: ks.dataset.keysave, value: input.value }); toast("Key added"); rerender(); } catch (err) { toast(err.message, "bad"); }
+    }
+    const kr = e.target.closest("[data-keyrm]");
+    if (kr && confirm("Remove this key?")) { const [field, i] = kr.dataset.keyrm.split(":"); try { await api("POST", "/api/keys/remove", { field, index: Number(i) }); rerender(); } catch (err) { toast(err.message, "bad"); } }
     const c = e.target.closest("[data-clear]");
     if (c && confirm("Remove this key?")) { await api("PUT", "/api/state/settings", { [c.dataset.clear]: "" }); await refreshStatus(); rerender(); }
     const mv = e.target.closest("[data-smove]");
