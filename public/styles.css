@@ -573,3 +573,10 @@ img.logo { background: none; box-shadow: none; object-fit: contain; }
 *::-webkit-resizer, ::-webkit-scrollbar-corner { background-color: transparent; }
 *::-webkit-resizer { background-repeat: no-repeat; background-position: center; background-size: 10px 10px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M9 2 2 9M9 6 6 9' stroke='%236f7796' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E"); }
+
+/* Settings: breathing room under hints, and the search provider list */
+.field > .hint, .field .row + .hint { display: block; margin-top: 10px; line-height: 1.55; }
+.sorder { display: grid; gap: 14px; }
+.srow { padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: color-mix(in srgb, var(--bg) 40%, transparent); }
+.srow .field { margin: 12px 0 0; }
+.srow > .hint { margin-top: 10px; }

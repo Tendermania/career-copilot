@@ -15,7 +15,7 @@ import { analyzeLayout, reconcileLayout, textLines } from "./lib/layout.js";
 import { buildEvidence, evidenceForPrompt, verifyEvaluation } from "./lib/evidence.js";
 import { tasks, aiStatus, requireAi, listLocalModels } from "./lib/ai.js";
 import { COMPAT, fieldsFor, providerList } from "./lib/providers.js";
-import { SEARCH_PROVIDERS } from "./lib/search.js";
+import { SEARCH_PROVIDERS, searchOrder, searchHealth, siteDomains } from "./lib/search.js";
 import { APP_DIR, IS_SEA, embedded } from "./lib/paths.js";
 import { PRESETS, suggestFromText, toFocus } from "./lib/focus.js";
 import { searchHidden, aiToJobs, HIDDEN_SOURCES } from "./lib/hidden.js";
@@ -27,7 +27,7 @@ const PORT = Number(process.env.PORT) || 5317;
 const HOST = process.env.HOST || "127.0.0.1";
 const MAX_BODY = 25 * 1024 * 1024;
 const COMPANY_TTL = 14 * 86400000;
-const SECRET_KEYS = ["anthropicApiKey", ...Object.keys(COMPAT).map((id) => fieldsFor(id).key), "adzunaAppKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey"];
+const SECRET_KEYS = ["anthropicApiKey", ...Object.keys(COMPAT).map((id) => fieldsFor(id).key), "adzunaAppKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey"];
 
 const VERSION = "1.3.0";
 
@@ -75,7 +75,7 @@ function publicSettings() {
 function saveSettings(incoming = {}) {
   const saved = read("settings", {}) || {};
   const next = { ...saved };
-  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "adzunaAppId", "adzunaAppKey", "adzunaCountry", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks"];
+  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "adzunaAppId", "adzunaAppKey", "adzunaCountry", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "serperApiKey", "searchProviders", "disabledSources", "customSites", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks"];
   for (const k of allowed) {
     if (!(k in incoming)) continue;
     let v = incoming[k];
@@ -83,8 +83,11 @@ function saveSettings(incoming = {}) {
     if (SECRET_KEYS.includes(k) && typeof v === "string" && v.includes("••")) continue;
     if (k.endsWith("Boards")) v = (Array.isArray(v) ? v : String(v || "").split(/[\s,]+/)).map((x) => x.trim()).filter(Boolean);
     if (k === "useFallbacks") v = !!v;
+    // Lists: search provider order, switched-off job sources, and extra sites (one per line).
+    if (k === "searchProviders" || k === "disabledSources") v = (Array.isArray(v) ? v : String(v || "").split(/[\s,]+/)).map((x) => String(x).trim()).filter(Boolean);
+    if (k === "customSites") v = siteDomains(Array.isArray(v) ? v : String(v || "").split(/[\n,]+/));
     if (typeof v === "string") v = v.trim();
-    if (v === "" || v == null) delete next[k];
+    if (v === "" || v == null || (Array.isArray(v) && !v.length)) delete next[k];
     else next[k] = v;
   }
   write("settings", next);
@@ -112,7 +115,8 @@ function sourcesStatus() {
     lever: (s.leverBoards || []).length > 0,
     ashby: (s.ashbyBoards || []).length > 0,
   };
-  return SOURCE_INFO.map((x) => ({ ...x, active: active[x.id] ?? !x.keyed }));
+  const off = new Set(s.disabledSources || []);
+  return SOURCE_INFO.map((x) => ({ ...x, active: active[x.id] ?? !x.keyed, enabled: !off.has(x.id) }));
 }
 
 function send(res, status, body, headers = {}) {
@@ -308,6 +312,8 @@ route("GET", /^\/api\/status$/, () => {
     sources: sourcesStatus(),
     agencies: AGENCY_DIRECTORY,
     searchProviders: Object.entries(SEARCH_PROVIDERS).map(([id, p]) => ({ id, label: p.label, note: p.note, help: p.help || "", keyed: p.keyed, keyField: p.keyField || "" })),
+    searchOrder: searchOrder(s),
+    searchHealth: searchHealth(),
     aiTells: AI_TELLS,
     version: VERSION,
     build: typeof __BUILD__ !== "undefined" ? __BUILD__ : "from source",

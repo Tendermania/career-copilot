@@ -12,7 +12,7 @@ browser UI. Built for motion designers first, and works for any field.
   (it can't say you lack something your resume states; see "How evaluation is checked"),
   then a tailored resume that keeps your format. Titles, companies, dates and section order are locked to your original. You
   accept or reject every change.
-- **Jobs**: currently open postings from Remotive, Himalayas, Jobicy, RemoteOK, The Muse,
+- **Jobs**: currently open postings from Remotive, Himalayas, Jobicy, RemoteOK,
   Arbeitnow and company boards (Greenhouse, Lever, Ashby). Optional keyed sources: Adzuna,
   JSearch (LinkedIn/Indeed/Glassdoor via Google for Jobs) and USAJOBS. An optional AI web search
   covers studio sites and niche boards (Motionographer, School of Motion, ProductionHUB…).
@@ -107,7 +107,7 @@ Add keys in **Settings** (or in a `.env` file, see below).
 | Anthropic API key (Claude) | Evaluation, tailoring, resume structuring, cover letters, outreach, referral plans, interview prep, company research, AI web job search | [console.anthropic.com](https://console.anthropic.com/settings/keys) → API keys (add billing credit) |
 | DeepSeek API key (alternative to Claude) | The same AI features, including company research and AI web job search, which use the web search below | [platform.deepseek.com](https://platform.deepseek.com/api_keys) → API keys (top up your balance) |
 | Local AI (no key) | The same AI features, including company research and AI web job search, which use the web search below. Runs on your own computer, free, and nothing you write leaves it | Install [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai), download a model, turn on its local server, then pick **Local AI** in Settings |
-| Brave Search or Tavily key (optional) | Steadier web search for DeepSeek and other non-Claude AIs. Without one, the app uses DuckDuckGo (no key, best effort) | [brave.com/search/api](https://brave.com/search/api/) or [tavily.com](https://tavily.com) |
+| Search keys: Brave, Tavily, Serper (optional, any number) | Steadier web search for non-Claude AIs. Add several: the app tries them in the order you set and switches to the next one when one is out of requests, rate limited or blocked. Without any, it uses DuckDuckGo (no key, often blocked). Check each provider's current pricing before signing up | [brave.com/search/api](https://brave.com/search/api/), [tavily.com](https://tavily.com), [serper.dev](https://serper.dev) |
 | Adzuna app ID + key | Adzuna (large job aggregator) | [developer.adzuna.com](https://developer.adzuna.com/) → register → create an app |
 | RapidAPI key | JSearch: LinkedIn, Indeed, Glassdoor, ZipRecruiter via Google for Jobs | [rapidapi.com](https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch) → subscribe to JSearch (free plan) → copy `X-RapidAPI-Key` |
 | USAJOBS key + email | US federal jobs | [developer.usajobs.gov](https://developer.usajobs.gov/apirequest/) → request an API key (use the same email in Settings) |
@@ -175,6 +175,19 @@ company.
 **Lead quality (0–100)** adds up relationship warmth, whether they're at a company you're
 pursuing, how much say they have in hiring, and whether the conversation is moving. Your
 rating adjusts it, and "Not a fit" caps it. The reasons are shown on every lead.
+
+## Job sources, search pages and links
+
+- **Job sources:** Settings → Job sources lists every source with a tick box. Untick one and it is left out of
+  every search. Sources that need a key say "needs setup" until you add it.
+- **Extra sites to search:** add job boards, studio or agency pages (one per line). The AI web search and the AI
+  web hunt search those first, using your queries.
+- **Search keys and failover:** Settings → Web search lists Brave, Tavily, Serper and DuckDuckGo. Tick the ones you
+  use and order them with the arrows. If one hits a rate or monthly limit, rejects its key or gets blocked, the
+  app moves to the next and skips the paused one for a while (shown as "paused" in Settings).
+- **Resume links:** the ATS check reads the address behind a clickable "LinkedIn" or "Portfolio" in a PDF or DOCX.
+  Upload the original file (not just pasted text) so the links can be read; a hyperlink counts as found, with a
+  tip to print the address as text too.
 
 ## How evaluation is checked
 

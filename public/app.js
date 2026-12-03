@@ -1284,6 +1284,8 @@ function keywordCardHTML(k) {
     <p class="small" style="margin-top:10px">${k.requiredYears ? `Job asks for <b>${k.requiredYears}+ years</b>; your dates span about <b>${k.estimatedYears ?? "?"}</b>. ` : ""}${k.titleMatch ? "The job title appears on your resume." : k.titleEvidence?.level === "partial" ? `Your resume shows “${esc(k.titleEvidence.phrase)}” but not the full job title.` : k.titleMatch === false ? "The job title isn't on your resume." : ""}</p></div>`;
 }
 
+const linkBadge = (ok, how) => (!ok ? '<span class="badge bad">missing</span>' : how === "hyperlink" ? '<span class="badge good" title="The address is read from the link behind the word">found (hyperlink)</span>' : how === "word" ? '<span class="badge warn" title="The word is there but its address couldn\'t be read in this copy. Re-upload the original file.">word only</span>' : '<span class="badge good">yes</span>');
+
 function atsReportHTML(rep) {
   const k = rep.keyword;
   const part = (l, v) => `<div>${esc(l)}</div><div class="row" style="flex-wrap:nowrap"><div class="meter grow"><span style="width:${v}%;background:${v >= 75 ? "var(--good)" : v >= 50 ? "var(--accent)" : "var(--warn)"}"></span></div><b style="width:2.5em;text-align:right">${v}</b></div>`;
@@ -1292,7 +1294,7 @@ function atsReportHTML(rep) {
     <div class="card"><div class="row" style="flex-wrap:nowrap">${scoreRing(rep.overall)}<div><h2 style="margin:0">ATS score</h2><p class="small muted" style="margin:0">${k ? "Half format/content, half keyword match with this job." : "Format and content only. Add a job for keyword matching."}</p></div></div>
       <div class="kv" style="margin-top:14px">${part("Parsing", rep.parts.parsing)}${part("Sections", rep.parts.sections)}${part("Contact", rep.parts.contact)}${part("Writing", rep.parts.writing)}${k ? part("Keywords", k.score) : ""}</div></div>
     <div class="card"><h2>Contact & sections</h2><div class="kv">
-      <div>Email</div><div>${yes(rep.contact.email)}</div><div>Phone</div><div>${yes(rep.contact.phone)}</div><div>Portfolio / reel</div><div>${yes(rep.contact.portfolio)}</div><div>LinkedIn</div><div>${yes(rep.contact.linkedin)}</div>
+      <div>Email</div><div>${yes(rep.contact.email)}</div><div>Phone</div><div>${yes(rep.contact.phone)}</div><div>Portfolio / reel</div><div>${linkBadge(rep.contact.portfolio, rep.contact.portfolioHow)}</div><div>LinkedIn</div><div>${linkBadge(rep.contact.linkedin, rep.contact.linkedinHow)}</div>
       ${Object.entries(rep.headings).map(([h, v]) => `<div>“${h[0].toUpperCase() + h.slice(1)}” heading</div><div>${yes(v)}</div>`).join("")}</div>
       <p class="small muted" style="margin-top:10px">${rep.stats.words} words · ${rep.stats.bullets} bullets · ${rep.stats.quantified} with numbers · ${rep.stats.actionStart} start with an action verb</p></div>
   </div>
@@ -1625,7 +1627,7 @@ S.ui.verify = {};
 
 function searchDefaults() {
   const f = activeFocus();
-  const src = (S.status.sources || []).filter((s) => s.active && s.id !== "web").map((s) => s.id);
+  const src = (S.status.sources || []).filter((s) => s.active && s.enabled !== false && s.id !== "web").map((s) => s.id);
   return { queries: (f.roles || []).slice(0, 3).join(", "), location: "", remoteOnly: false, maxAgeDays: 14, types: [], gigs: true, sources: src };
 }
 
@@ -1932,7 +1934,7 @@ view("jobs", "Jobs", (main, params) => {
     </div>
     <details><summary class="small" style="cursor:pointer">Types and sources</summary>
       <div style="margin-top:10px"><label>Job types <span class="hint">none checked = all</span></label><div class="checks">${JOB_TYPES.filter((t) => t !== "Unspecified").map((t) => `<label class="check"><input type="checkbox" name="types" value="${t}" ${f.types.includes(t) ? "checked" : ""}>${t}</label>`).join("")}</div></div>
-      <div style="margin-top:12px"><label>Sources</label><div class="checks wide">${(S.status.sources || []).map((s) => `<label class="check" title="${esc(s.note)}"><input type="checkbox" name="sources" value="${s.id}" ${f.sources.includes(s.id) ? "checked" : ""} ${s.active ? "" : "disabled"}>${esc(s.name)}${s.active ? "" : ` <span class="hint">(${s.id === "web" ? "needs Claude" : "needs key"})</span>`}${s.id === "web" && s.active ? ' <span class="hint">(uses API credit)</span>' : ""}</label>`).join("")}</div></div>
+      <div style="margin-top:12px"><label>Sources</label><div class="checks wide">${(S.status.sources || []).filter((s) => s.enabled !== false).map((s) => `<label class="check" title="${esc(s.note)}"><input type="checkbox" name="sources" value="${s.id}" ${f.sources.includes(s.id) ? "checked" : ""} ${s.active ? "" : "disabled"}>${esc(s.name)}${s.active ? "" : ` <span class="hint">(${s.id === "web" ? "needs Claude" : "needs key"})</span>`}${s.id === "web" && s.active ? ' <span class="hint">(uses API credit)</span>' : ""}</label>`).join("")}</div></div>
     </details>
     <div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Search</button><button class="btn ghost" type="button" id="resetSearch">Reset to focus</button></div>
   </form>
@@ -3415,6 +3417,26 @@ view("library", "Library", (main) => {
   });
 });
 
+// Web search providers: one row each, with its own key, an on/off box and up/down to set the order they are tried in.
+function searchRowsHTML(s, keyField) {
+  const all = S.status.searchProviders || [];
+  const saved = Array.isArray(s.searchProviders) && s.searchProviders.length ? s.searchProviders : null;
+  const first = saved || ["brave", "tavily", "serper", "duckduckgo"];
+  const ids = [...first.filter((id) => all.some((p) => p.id === id)), ...all.map((p) => p.id).filter((id) => !first.includes(id))];
+  const health = S.status.searchHealth || {};
+  return ids.map((id) => {
+    const p = all.find((x) => x.id === id);
+    const on = saved ? saved.includes(id) : true;
+    const h = health[id];
+    return `<div class="srow" data-srow="${id}"><div class="row" style="flex-wrap:nowrap">
+      <label class="check" style="margin:0"><input type="checkbox" name="searchUse" value="${id}" ${on ? "checked" : ""}><b>${esc(p.label)}</b></label>
+      ${h ? `<span class="badge warn" title="The app will try it again later">paused: ${esc(h.why)}</span>` : ""}
+      <span class="grow"></span>
+      <button type="button" class="btn small ghost" data-smove="-1" aria-label="Try earlier">↑</button><button type="button" class="btn small ghost" data-smove="1" aria-label="Try later">↓</button></div>
+      ${p.keyed ? keyField(p.keyField, `${p.label} key`, esc(p.note), p.help) : `<div class="hint">${esc(p.note)}</div>`}</div>`;
+  }).join("");
+}
+
 // Settings block for a local AI server (Ollama, LM Studio, llama.cpp, Jan). One place for its guide, presets and connection test.
 function localAiHTML(pv, s, keyField) {
   return `<div data-prov="${pv.id}" ${s.aiProvider === pv.id ? "" : "hidden"}>
@@ -3458,10 +3480,9 @@ view("settings", "Settings", async (main) => {
         <div class="notice info small"><div class="grow">${esc(pv.label)} has no built-in web search, so <b>Company check</b>, the <b>AI web search</b> job source and the <b>AI web hunt</b> use the search provider below, then ${esc(pv.label)} reads the results. They work with no key (DuckDuckGo).${pv.note ? ` ${esc(pv.note)}` : ""}</div></div>
       </div>`).join("")}
     </div>
-    <div class="card"><h2>Web search for DeepSeek and other AIs <span class="hint">Claude searches on its own and doesn't need this</span></h2>
-      <p class="small muted" style="margin-top:0">Company check, the AI web search source and the AI web hunt need live web results. For any AI other than Claude, the app runs the search itself and your AI reads and summarises what comes back. A cheap model is enough for this.</p>
-      <div class="field"><label for="searchProv">Search provider</label><select name="searchProvider" id="searchProv" style="max-width:360px">${(S.status.searchProviders || []).map((p) => `<option value="${p.id}" ${(s.searchProvider || "duckduckgo") === p.id ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
-      ${(S.status.searchProviders || []).map((p) => `<div data-sprov="${p.id}" ${(s.searchProvider || "duckduckgo") === p.id ? "" : "hidden"}>${p.keyed ? keyField(p.keyField, `${p.label} key`, esc(p.note), p.help) : `<div class="hint">${esc(p.note)}</div>`}</div>`).join("")}
+    <div class="card"><h2>Web search for non-Claude AIs <span class="hint">Claude searches on its own and doesn't need this</span></h2>
+      <p class="small muted" style="margin-top:0">Company check, the AI web search source, the AI web hunt and finding people on the web need live web results. For any AI other than Claude, the app runs the search itself and your AI reads what comes back. <b>Connect as many search providers as you like:</b> the app tries them from the top, and when one is out of requests, rate limited or blocked it switches to the next one automatically and skips the paused one for a while.</p>
+      <div id="sOrder" class="sorder">${searchRowsHTML(s, keyField)}</div>
     </div>
     <div class="card"><h2>Job search keys <span class="hint">all optional; check each provider's current pricing</span></h2>
       <div class="grid cols-2">
@@ -3475,20 +3496,27 @@ view("settings", "Settings", async (main) => {
     <div class="card"><h2>Company career boards</h2><p class="small muted">Board names from the company's careers URL, e.g. boards.greenhouse.io/<b>figma</b>, jobs.lever.co/<b>name</b>, jobs.ashbyhq.com/<b>name</b>. Add studios you'd love to work at.</p>
       <div class="grid cols-3">${[["greenhouseBoards", "Greenhouse"], ["leverBoards", "Lever"], ["ashbyBoards", "Ashby"]].map(([k, l]) => `<div class="field"><label>${l}</label><textarea name="${k}" style="min-height:140px">${esc((s[k] || []).join("\n"))}</textarea></div>`).join("")}</div>
       <button type="button" class="btn small ghost" id="resetBoards">Reset to defaults</button></div>
+    <div class="card"><h2>Job sources and pages to search</h2>
+    <p class="small muted" style="margin-top:0">Untick a source to stop searching it everywhere (Jobs, the dashboard and automatic searches). Sources that need a key stay unavailable until you add one above.</p>
+    <ul class="list">${(S.status.sources || []).map((x) => `<li class="row"><label class="check" style="margin:0"><input type="checkbox" name="srcUse" value="${x.id}" ${x.enabled === false ? "" : "checked"}><b>${esc(x.name)}</b></label><span class="badge ${x.active ? "good" : ""}">${x.active ? "ready" : "needs setup"}</span><span class="small muted grow">${esc(x.note)}</span></li>`).join("")}</ul>
+    <div class="field" style="margin-top:14px"><label>Extra sites to search <span class="hint">one per line: a job board, studio or agency site, a community page</span></label>
+      <textarea name="customSites" style="min-height:110px" placeholder="motionographer.com&#10;workingnotworking.com&#10;studioname.com/careers">${esc((s.customSites || []).join("\n"))}</textarea>
+      <div class="hint">The AI web search and the AI web hunt look at these first, using your queries. Company boards (Greenhouse, Lever, Ashby) are listed above.</div></div>
+  </div>
     <div class="row"><button class="btn primary" type="submit">Save settings</button></div>
   </form>
-  <div class="card" style="margin-top:14px"><h2>Job sources</h2><ul class="list">${(S.status.sources || []).map((x) => `<li class="row"><span class="badge ${x.active ? "good" : ""}">${x.active ? "active" : "off"}</span><b>${esc(x.name)}</b><span class="small muted grow">${esc(x.note)}</span></li>`).join("")}</ul></div>
+
   <div class="card" style="margin-top:14px"><h2>Appearance</h2><div class="seg" role="radiogroup">${["system", "light", "dark"].map((t) => `<label><input type="radio" name="theme" value="${t}" ${theme === t ? "checked" : ""}>${t[0].toUpperCase() + t.slice(1)}</label>`).join("")}</div></div>
   <div class="card" style="margin-top:14px"><h2>Privacy</h2><p class="small">Your profile, resumes, letters, tracker, leads, imported LinkedIn connections and keys are saved as JSON files in the <code class="mono">data/</code> folder of this app, which git ignores. The server only listens on this computer. Text is sent to Anthropic only when you press an AI button, and job searches call the job boards directly.</p></div>`;
   const form = $("#setForm");
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), adzunaAppId: fd.get("adzunaAppId"), adzunaCountry: fd.get("adzunaCountry"), searchProvider: fd.get("searchProvider") || undefined, usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
+    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), adzunaAppId: fd.get("adzunaAppId"), adzunaCountry: fd.get("adzunaCountry"), searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
     const compat = (S.status.providers || []).filter((pv) => pv.id !== "claude");
     for (const pv of compat) { const m = fd.get(`${pv.id}Model`); if (m !== null) body[`${pv.id}Model`] = m; }
     for (const id of ["custom", "local"]) if (fd.get(`${id}BaseUrl`) !== null) body[`${id}BaseUrl`] = fd.get(`${id}BaseUrl`);
-    for (const k of ["anthropicApiKey", ...compat.map((pv) => `${pv.id}ApiKey`), "adzunaAppKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey"]) if (fd.get(k)) body[k] = fd.get(k);
+    for (const k of ["anthropicApiKey", ...compat.map((pv) => `${pv.id}ApiKey`), "adzunaAppKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey"]) if (fd.get(k)) body[k] = fd.get(k);
     try {
       await api("PUT", "/api/state/settings", body);
       await refreshStatus();
@@ -3500,6 +3528,12 @@ view("settings", "Settings", async (main) => {
   main.addEventListener("click", async (e) => {
     const c = e.target.closest("[data-clear]");
     if (c && confirm("Remove this key?")) { await api("PUT", "/api/state/settings", { [c.dataset.clear]: "" }); await refreshStatus(); rerender(); }
+    const mv = e.target.closest("[data-smove]");
+    if (mv) {
+      const row = mv.closest("[data-srow]"), dir = Number(mv.dataset.smove);
+      const sib = dir < 0 ? row.previousElementSibling : row.nextElementSibling;
+      if (sib) dir < 0 ? sib.before(row) : sib.after(row);
+    }
     const preset = e.target.closest("[data-preset]");
     if (preset) { form.localBaseUrl.value = preset.dataset.preset; $("#localStatus").textContent = ""; }
     if (e.target.id === "localTest") {
@@ -3521,7 +3555,6 @@ view("settings", "Settings", async (main) => {
   });
   main.addEventListener("change", (e) => {
     if (e.target.name === "theme") { ls.set("theme", e.target.value); applyTheme(); }
-    if (e.target.name === "searchProvider") $$("[data-sprov]", main).forEach((el) => (el.hidden = el.dataset.sprov !== e.target.value));
     if (e.target.name === "aiProvider") $$("[data-prov]", main).forEach((el) => (el.hidden = el.dataset.prov !== e.target.value));
   });
 });
