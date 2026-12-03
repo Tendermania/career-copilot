@@ -394,11 +394,24 @@ function inlineList(items, sep) {
   return items.map((t) => `<span class="nw">${esc(t)}</span>`).join(glue);
 }
 
+// "Coursework in Studio Art. GPA: 3.9 ..." with no title: lift the opening phrase into the title (same rule as lib/layout.js).
+function liftEntryTitles(data) {
+  const re = /^((?:coursework|course work|major|minor|concentration|studies|certificate|specialization|focus)\b[^.\n]{0,70}?)\s*[.:]\s+(?=\S)/i;
+  for (const sec of data?.sections || []) for (const it of sec.items || []) {
+    if (it.title || !it.details) continue;
+    const m = String(it.details).match(re);
+    if (!m || m[1].split(/\s+/).length > 9) continue;
+    it.title = m[1].trim(); it.details = it.details.slice(m[0].length).trim();
+  }
+  return data;
+}
+
 // One block = one unbreakable piece of the page. Spacing is padding, so block heights add up exactly.
 function resumeBlocks(r, template = "original") {
   const fmt = r.format || {};
   const c = r.contact || {};
   const original = template === "original";
+  r = liftEntryTitles(structuredClone(r));
   const sp = pageSpec(r, template);
   const hcase = original ? fmt.headingCase || "UPPERCASE" : template === "modern" ? "Title Case" : "UPPERCASE";
   const bullet = original && fmt.bulletChar ? fmt.bulletChar.trim().slice(0, 2) : "•";
@@ -424,7 +437,7 @@ function resumeBlocks(r, template = "original") {
         return;
       }
       if (original && L?.order?.length) {
-        const fields = [...L.order, ...["title", "organization", "location"].filter((f) => !L.order.includes(f))];
+        const fields = [...(it.title && !L.order.includes("title") ? ["title"] : []), ...L.order, ...["title", "organization", "location"].filter((f) => !L.order.includes(f) && !(f === "title" && it.title))];
         const boldSet = new Set(L.boldFields?.length ? L.boldFields : [L.order[0]]);
         const sepTxt = L.sep && L.sep.trim() === "|" ? " | " : L.sep || " | ";
         const present = fields.filter((f) => it[f]);
@@ -1011,7 +1024,7 @@ async function addResumeFromFile(file) {
 }
 
 function structureResume(item) {
-  return runAI("structure", "structureResume", { text: item.text, layout: item.layout || null }, {
+  return runAI("structure", "structureResume", { text: item.text, layout: item.layout || null, links: item.meta?.links || [] }, {
     label: `Reading the structure of “${item.name}”…`, expect: 40,
     onDone: (r) => {
       item.structured = r.data;
@@ -1268,7 +1281,7 @@ function bindResumeDetail(main, r) {
   $("#resStructure")?.addEventListener("click", () => structureResume(r));
   $("#resRestructure")?.addEventListener("click", async () => {
     try {
-      const x = await api("POST", "/api/relayout", { structured: r.structured, text: r.text, layout: r.layout || null });
+      const x = await api("POST", "/api/relayout", { structured: r.structured, text: r.text, layout: r.layout || null, links: r.meta?.links || [] });
       r.structured = x.structured;
       if (x.measured) r.layout = x.layout;
       save("resumes");
@@ -1277,6 +1290,13 @@ function bindResumeDetail(main, r) {
     } catch (e) { toast(e.message, "bad"); }
   });
   $$("[data-rtab]", main).forEach((b) => b.addEventListener("click", () => { S.ui.resumeTab = b.dataset.rtab; rerender(); }));
+  // Older resumes: pull in a LinkedIn / portfolio address hidden behind a word, once, without making a fuss.
+  if (r.structured && r.meta?.links?.length && !(S.ui.linkFixed ||= {})[r.id]) {
+    S.ui.linkFixed[r.id] = true;
+    api("POST", "/api/relayout", { structured: r.structured, text: r.text, layout: r.layout || null, links: r.meta.links }).then((x) => {
+      if (JSON.stringify(x.structured.contact?.links) !== JSON.stringify(r.structured.contact?.links)) { r.structured.contact.links = x.structured.contact.links; save("resumes"); if (currentRoute().id === "resumes") rerender(); }
+    }).catch(() => {});
+  }
   if (r.structured) bindResumeExport(main, "res", () => r.structured);
   const ed = $("#resEditor");
   if (ed) bindStructuredEditor(ed, r.structured, () => { if (r.source === "tailored") r.text = toText(r.structured); save("resumes"); }, rerender);
@@ -3274,11 +3294,75 @@ function peopleAtHTML(company) {
   return `<div class="field"><label>Your leads here</label>${people.length ? `<div class="chips">${people.map((l) => `<span class="chip">${esc(l.name)} · ${esc(LEAD_STATUS_LABEL[l.status] || l.status)}</span>`).join("")}</div>` : `<div class="small muted">None yet.</div>`}<div class="small" style="margin-top:4px"><a href="#/networking" data-close>Open Networking</a> to add leads or check your LinkedIn connections at this company.</div></div>`;
 }
 
+// Autofill for the application form: a screenshot of the posting, or its link. Only fills what it actually found.
+const SHOT_MAX = 1600;
+async function shrinkImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("That file isn't an image I can read.")); i.src = url; });
+    const k = Math.min(1, SHOT_MAX / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.88);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function bindAutofill(dlg, f) {
+  const msg = $("#afMsg", dlg), drop = $("#shotDrop", dlg), go = $("#afGo", dlg);
+  const say = (text, kind = "") => { msg.hidden = !text; msg.className = `autofill-msg small ${kind}`; msg.textContent = text; };
+  const apply = (d, extra = {}) => {
+    const put = (name, v) => { const el = f.elements[name]; if (el && v && v !== "Unspecified") { el.value = v; return true; } return false; };
+    const got = [put("company", d.company) && "company", put("role", d.role) && "role", put("type", d.type) && "type", put("salary", d.salary), put("source", d.source) && "where from", put("status", d.status) && "status", put("appliedAt", /^\d{4}-\d{2}-\d{2}$/.test(d.appliedAt || "") && d.appliedAt <= today() ? d.appliedAt : ""), put("url", extra.url) && "link", put("description", extra.description)].filter(Boolean).length;
+    const loc = [d.location, d.workplace && d.workplace !== "Unspecified" && !new RegExp(d.workplace, "i").test(d.location || "") ? d.workplace : ""].filter(Boolean).join(" · ");
+    if (loc && f.elements.notes && !f.elements.notes.value.includes(loc)) f.elements.notes.value = `${loc}${d.notes ? ` · ${d.notes}` : ""}${f.elements.notes.value ? `\n${f.elements.notes.value}` : ""}`;
+    if (d.status === "applied") f.status.dispatchEvent(new Event("change"));
+    say(`Filled in ${got || "what I could"}. Check it over, then press Save.`, "ok");
+  };
+  const fromImage = async (file) => {
+    if (!file || !/^image\//.test(file.type)) return say("That isn't an image. Paste or drop a screenshot (PNG or JPG).", "bad");
+    drop.classList.add("busy"); say("Reading the screenshot…");
+    try {
+      const data = await shrinkImage(file);
+      const r = await api("POST", "/api/ai/jobFromScreenshot", { image: data, mediaType: "image/jpeg" });
+      apply(r.data);
+    } catch (e) { say(e.message, "bad"); } finally { drop.classList.remove("busy"); }
+  };
+  drop.addEventListener("click", () => $("#shotFile", dlg).click());
+  drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#shotFile", dlg).click(); } });
+  $("#shotFile", dlg).addEventListener("change", (e) => fromImage(e.target.files[0]));
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); fromImage(e.dataTransfer.files[0]); });
+  const onPaste = (e) => { const file = [...(e.clipboardData?.files || [])].find((x) => /^image\//.test(x.type)); if (file) { e.preventDefault(); fromImage(file); } };
+  document.addEventListener("paste", onPaste);
+  dlg.addEventListener("close", () => document.removeEventListener("paste", onPaste));
+  const fetchUrl = async () => {
+    const url = $("#afUrl", dlg).value.trim();
+    if (!url) return say("Paste the posting's link first.", "bad");
+    go.disabled = true; say("Reading the posting…");
+    try {
+      const r = await api("POST", "/api/jobs/from-url", { url });
+      apply(r.data, { url: r.url, description: r.description });
+    } catch (e) { say(e.message, "bad"); } finally { go.disabled = false; }
+  };
+  go.addEventListener("click", fetchUrl);
+  $("#afUrl", dlg).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fetchUrl(); } });
+}
+
 function editApplication(t = null) {
   const isNew = !t;
   t = t ? clone(t) : { id: uid(), company: "", role: "", url: "", location: "", type: "", salary: "", status: "saved", savedAt: today(), appliedAt: "", followUpAt: "", contacts: "", notes: "", resumeId: "", coverId: "", description: "", history: [] };
   const covers = S.documents.items.filter((d) => d.type === "cover");
   const d = dialog(`<form method="dialog"><div class="dlg-body"><h2>${isNew ? "Add application" : esc(`${t.role} · ${t.company}`)}</h2>
+    <div class="autofill" id="autofill">
+      <div class="autofill-head"><b>Autofill</b><span class="hint">skip the typing: give me the posting and I'll fill in what I can</span></div>
+      <div class="autofill-row">
+        <div class="shot-drop" id="shotDrop" tabindex="0" role="button" aria-label="Add a screenshot of the job"><input type="file" accept="image/*" id="shotFile" hidden><span><b>Screenshot</b> · paste (Ctrl+V), drop, or click</span></div>
+        <div class="url-fetch"><input type="url" id="afUrl" placeholder="…or paste the posting's link" value="${esc(t.url)}"><button type="button" class="btn small" id="afGo">Fetch</button></div>
+      </div>
+      <div class="autofill-msg small" id="afMsg" hidden></div>
+    </div>
     <div class="grid cols-2">
       <div class="field"><label>Company</label><input type="text" name="company" value="${esc(t.company)}" required></div>
       <div class="field"><label>Role</label><input type="text" name="role" value="${esc(t.role)}" required></div>
@@ -3287,6 +3371,7 @@ function editApplication(t = null) {
       <div class="field"><label>Date applied <span class="hint">back-date it if you applied earlier</span></label><input type="date" name="appliedAt" value="${esc(t.appliedAt)}" max="${today()}"></div>
       <div class="field"><label>Follow up on</label><div class="row" style="flex-wrap:nowrap"><input type="date" name="followUpAt" value="${esc(t.followUpAt)}"><button type="button" class="btn small" data-plus="7">+7d</button></div></div>
       <div class="field"><label>Posting URL</label><input type="url" name="url" value="${esc(t.url)}"></div>
+      <div class="field"><label>Where from <span class="hint">LinkedIn, Indeed, a referral…</span></label><input type="text" name="source" list="srcList" value="${esc(t.source || "")}"><datalist id="srcList">${["LinkedIn", "Indeed", "Glassdoor", "ZipRecruiter", "Company site", "Referral", "Recruiter", "Other"].map((x) => `<option value="${x}">`).join("")}</datalist></div>
       <div class="field"><label>Salary / rate</label><input type="text" name="salary" value="${esc(t.salary)}"></div>
       <div class="field"><label>Resume used</label><select name="resumeId"><option value="">—</option>${S.resumes.items.map((r) => `<option value="${esc(r.id)}" ${t.resumeId === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></div>
       <div class="field"><label>Cover letter used</label><select name="coverId"><option value="">—</option>${covers.map((c) => `<option value="${esc(c.id)}" ${t.coverId === c.id ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select></div>
@@ -3299,6 +3384,7 @@ function editApplication(t = null) {
   </div><div class="dlg-foot">${isNew ? "" : `<button type="button" class="btn ghost danger" data-delete>Delete</button><button type="button" class="btn ghost" data-archive>${t.archived ? "Restore" : "Archive"}</button><button type="button" class="btn ghost" data-use>Use this job in tools</button>`}<span class="grow"></span><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" value="save">Save</button></div></form>`, {
     onOpen: (dlg) => {
       const f = $("form", dlg);
+      bindAutofill(dlg, f);
       $("[data-plus]", dlg).addEventListener("click", () => (f.followUpAt.value = dayAfter(f.appliedAt.value || today(), followUpDays())));
       f.status.addEventListener("change", () => {
         if (f.status.value === "applied" && !f.appliedAt.value) f.appliedAt.value = today();
@@ -3381,8 +3467,17 @@ view("tracker", "Tracker", (main) => {
   const doneCount = all.filter((t) => !t.archived && DONE_STATUSES.includes(t.status)).length;
   const scopeLabel = month ? monthLabel(month) : show === "archived" ? "archived" : "total";
   const acts = (t) => `<span class="tact"><button class="link" data-tact="archive" data-id="${esc(t.id)}">${t.archived ? "Restore" : "Archive"}</button><button class="link danger" data-tact="delete" data-id="${esc(t.id)}">Delete</button></span>`;
-  const card = (t) => `<div class="app-card ${t.archived ? "dim" : ""}" data-app="${esc(t.id)}" tabindex="0" role="button"><b>${esc(t.role)}</b><div class="muted">${esc(t.company)}</div>${leadCount(t) ? `<div class="small"><span class="badge accent">${leadCount(t)} lead${leadCount(t) > 1 ? "s" : ""} here</span></div>` : ""}
-      ${t.appliedAt ? `<div class="small faint">Applied ${fmtDate(t.appliedAt)}</div>` : ""}${isFollowUpDue(t) ? `<div class="followup" title="Reminder: it's been ${followUpDays()}+ days since you applied"><span>⏰ Time to follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}" aria-label="Clear this reminder for good">Clear</button></div>` : t.followUpAt && !t.archived && ["applied", "interviewing", "saved"].includes(t.status) ? `<div class="small faint">Follow up ${fmtDate(t.followUpAt)}</div>` : ""}${acts(t)}</div>`;
+  const card = (t) => {
+    const leads = leadCount(t);
+    const when = [t.appliedAt && `Applied ${fmtDate(t.appliedAt)}`, !isFollowUpDue(t) && t.followUpAt && !t.archived && ["applied", "interviewing", "saved"].includes(t.status) && `Follow up ${fmtDate(t.followUpAt)}`].filter(Boolean);
+    const chips = [t.source && `<span class="badge platform${/linkedin/i.test(t.source) ? " li" : ""}">${esc(t.source)}</span>`, t.type && t.type !== "Unspecified" && `<span class="badge">${esc(t.type)}</span>`, leads && `<span class="badge accent">${leads} lead${leads > 1 ? "s" : ""} here</span>`].filter(Boolean);
+    return `<div class="app-card ${t.archived ? "dim" : ""}" data-app="${esc(t.id)}" tabindex="0" role="button">
+      <div class="ac-role">${esc(t.role)}</div><div class="ac-co">${esc(t.company)}</div>
+      ${chips.length ? `<div class="ac-chips">${chips.join("")}</div>` : ""}
+      ${when.length ? `<div class="ac-when">${when.map((x) => `<div>${esc(x)}</div>`).join("")}</div>` : ""}
+      ${isFollowUpDue(t) ? `<div class="followup" title="Reminder: it's been ${followUpDays()}+ days since you applied"><span>⏰ Time to follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}" aria-label="Clear this reminder for good">Clear</button></div>` : ""}
+      <div class="ac-foot">${acts(t)}</div></div>`;
+  };
   const rows = (list) => list.map((t) => `<tr data-app="${esc(t.id)}" class="${t.archived ? "dim" : ""}" style="cursor:pointer"><td><b>${esc(t.role)}</b></td><td>${esc(t.company)}</td><td>${STATUS_LABEL[t.status]}${t.archived ? ' <span class="badge">archived</span>' : ""}</td><td>${fmtDate(t.appliedAt)}</td><td ${isFollowUpDue(t) ? 'style="color:var(--bad);font-weight:600"' : ""}>${t.archived ? "" : isFollowUpDue(t) ? `<span class="followup"><span>⏰ Time to follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}">Clear</button></span>` : t.followUpDone ? "" : fmtDate(t.followUpAt)}</td><td>${esc(t.type)}</td><td>${leadCount(t) || ""}</td><td class="small">${esc(resumeById(t.resumeId)?.name || "")}</td><td>${acts(t)}</td></tr>`).join("");
   const head = `<thead><tr><th>Role</th><th>Company</th><th>Status</th><th>Applied</th><th>Follow up</th><th>Type</th><th>Leads</th><th>Resume</th><th></th></tr></thead>`;
 
@@ -3400,10 +3495,11 @@ view("tracker", "Tracker", (main) => {
         <div class="chips" style="margin-bottom:10px">${chips.map(([c, l]) => `<span class="chip">${c} ${l}</span>`).join("")}</div>
         <div class="table-wrap"><table>${head}<tbody>${rows(g)}</tbody></table></div></div>`;
     }).join("");
-  } else if (mode === "board") body = `<div class="kanban">${STATUSES.map((st) => {
-    const its = items.filter((t) => t.status === st);
-    return `<div class="lane"><h4><span>${STATUS_LABEL[st]}</span><span>${its.length}</span></h4>${its.map(card).join("")}</div>`;
-  }).join("")}</div>`;
+  } else if (mode === "board") {
+    const by = Object.fromEntries(STATUSES.map((st) => [st, items.filter((t) => t.status === st)]));
+    // Lanes with cards get room to breathe; empty ones shrink to a slim column so all six fit on screen.
+    body = `<div class="kanban" style="grid-template-columns:${STATUSES.map((st) => (by[st].length ? "minmax(200px,1.4fr)" : "minmax(148px,.7fr)")).join(" ")}">${STATUSES.map((st) => `<section class="lane st-${st}${by[st].length ? "" : " empty"}" aria-label="${STATUS_LABEL[st]}"><h4><span class="dot"></span><span class="lane-name">${STATUS_LABEL[st]}</span>${by[st].length ? `<span class="lane-count">${by[st].length}</span>` : ""}</h4>${by[st].length ? by[st].map(card).join("") : `<div class="lane-empty">Nothing yet</div>`}</section>`).join("")}</div>`;
+  }
   else body = `<div class="card table-wrap"><table>${head}<tbody>${rows(items)}</tbody></table></div>`;
 
   main.innerHTML = `${pageHead("Applications", "Every job you've applied to, from saved through offer. Archive what's finished, or view it month by month.", `<button class="btn" id="csvBtn">Export CSV</button><button class="btn primary" id="addApp">+ Add</button>`)}

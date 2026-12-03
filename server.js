@@ -9,11 +9,12 @@ import { analyze } from "./lib/ats.js";
 import { findAiTells, findSkills, norm, AI_TELLS } from "./lib/text.js";
 import { parseConnections, referralCandidates, keepSourced, overview, buildContext, matchCompany, rankConnections, leadQuality, RELATIONSHIPS, LEAD_STATUSES } from "./lib/network.js";
 import { usageFor, keyId } from "./lib/usage.js";
-import { readCompanySite, readLinkedInPage } from "./lib/sitepage.js";
+import { readCompanySite, readLinkedInPage, readJobPage } from "./lib/sitepage.js";
+import { stripHtml } from "./lib/text.js";
 import { searchJobs, verifyPosting, pruneClosed, assess, SOURCE_INFO, AGENCY_DIRECTORY } from "./lib/jobs.js";
 import { experienceYears } from "./lib/fit.js";
 import { parseUpload, resumeToDocx, coverLetterToDocx, resumeToText } from "./lib/files.js";
-import { analyzeLayout, reconcileLayout, textLines } from "./lib/layout.js";
+import { analyzeLayout, reconcileLayout, resolveContactLinks, textLines } from "./lib/layout.js";
 import { buildEvidence, evidenceForPrompt, verifyEvaluation } from "./lib/evidence.js";
 import { tasks, aiStatus, requireAi, listLocalModels } from "./lib/ai.js";
 import { COMPAT, fieldsFor, providerList } from "./lib/providers.js";
@@ -400,7 +401,7 @@ route("POST", /^\/api\/relayout$/, (req, m, body) => {
   if (!body.structured?.sections) throw fail(400, "Send {structured, text, layout?}.");
   const text = body.text || resumeToText(body.structured);
   const layout = body.layout?.sections ? body.layout : analyzeLayout(textLines(text));
-  return { structured: reconcileLayout(body.structured, layout), layout, measured: !!body.layout?.sections };
+  return { structured: resolveContactLinks(reconcileLayout(body.structured, layout), body.links), layout, measured: !!body.layout?.sections };
 });
 
 route("POST", /^\/api\/ats$/, (req, m, body) => {
@@ -727,6 +728,28 @@ route("POST", /^\/api\/jobs\/search$/, async (req, m, body) => {
     }
   }
   return main;
+});
+
+// Fill the tracker from a posting's address. Sites that publish structured job data need no AI; others are read by the AI.
+route("POST", /^\/api\/jobs\/from-url$/, async (req, m, body) => {
+  const page = await readJobPage(body.url).catch((e) => { throw fail(400, e.message); });
+  const j = page.job;
+  const org = (typeof j?.hiringOrganization === "string" ? j.hiringOrganization : j?.hiringOrganization?.name) || "";
+  if (j?.title && org) {
+    const loc = [].concat(j.jobLocation || []).map((l) => [l?.address?.addressLocality, l?.address?.addressRegion, l?.address?.addressCountry?.name || l?.address?.addressCountry].filter((x) => typeof x === "string" && x).join(", ")).filter(Boolean)[0] || "";
+    const sal = j.baseSalary?.value;
+    const type = [].concat(j.employmentType || []).map((x) => String(x).toLowerCase()).join(" ");
+    return { data: {
+      company: String(org), role: String(j.title), location: loc,
+      workplace: /TELECOMMUTE/i.test(j.jobLocationType || "") ? "Remote" : "Unspecified",
+      type: /full/.test(type) ? "Full-time" : /part/.test(type) ? "Part-time" : /contract/.test(type) ? "Contract" : /intern/.test(type) ? "Internship" : /temp/.test(type) ? "Temporary" : "Unspecified",
+      salary: sal ? [sal.minValue, sal.maxValue].filter(Boolean).join(" – ") || String(sal.value || "") : "", status: "saved", appliedAt: "",
+      source: new URL(page.url).hostname.replace(/^www\./, ""), notes: "",
+    }, url: page.url, via: "page", description: j.description ? stripHtml(String(j.description)).slice(0, 12000) : "" };
+  }
+  requireAi();
+  const r = await tasks.jobFromText({ text: page.text, url: page.url, profile: read("profile", {}) });
+  return { data: r.data, url: page.url, via: "ai", description: page.text.slice(0, 12000) };
 });
 
 route("POST", /^\/api\/jobs\/verify$/, async (req, m, body) => {
