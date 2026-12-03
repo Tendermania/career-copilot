@@ -418,7 +418,7 @@ function resumeBlocks(r, template = "original") {
     }
     items.forEach((it, idx) => {
       const gap = idx === 0 ? 0 : L?.itemGapPt != null && original ? L.itemGapPt : sp.gap;
-      let left, right = "", below = "";
+      let left, right = "", below = "", subline = "";
       if (L?.mode === "labelled" && it.title && !it.organization && !it.dates && !it.bullets?.length) {
         add(`<div class="rb rs-label" style="padding-top:${idx ? 1 : 0}pt"><b>${esc(it.title)}:</b> ${esc(it.details)}</div>`);
         return;
@@ -427,7 +427,9 @@ function resumeBlocks(r, template = "original") {
         const fields = [...L.order, ...["title", "organization", "location"].filter((f) => !L.order.includes(f))];
         const boldSet = new Set(L.boldFields?.length ? L.boldFields : [L.order[0]]);
         const sepTxt = L.sep && L.sep.trim() === "|" ? " | " : L.sep || " | ";
-        left = fields.filter((f) => it[f]).map((f) => (boldSet.has(f) ? `<b>${esc(it[f])}</b>` : esc(it[f]))).join(esc(sepTxt));
+        const headFields = L.subFields?.length ? L.order : fields;
+        left = headFields.filter((f) => it[f]).map((f) => (boldSet.has(f) ? `<b>${esc(it[f])}</b>` : esc(it[f]))).join(esc(sepTxt));
+        if (L.subFields?.length) { const subTxt = L.subFields.filter((f) => it[f]).map((f) => esc(it[f])).join(esc(sepTxt)); if (subTxt) subline = L.subItalic === false ? subTxt : `<i>${subTxt}</i>`; }
         const place = L.datesPlacement || "right";
         if (it.dates) {
           if (place === "below") below = esc(it.dates);
@@ -442,8 +444,9 @@ function resumeBlocks(r, template = "original") {
         left = [it.title && `<b>${esc(it.title)}</b>`, it.organization && esc(it.organization)].filter(Boolean).join(template === "modern" ? " — " : ", ");
         right = [it.location, it.dates].filter(Boolean).map(esc).join(" · ");
       }
-      const hasMore = !!(below || it.details || it.bullets?.length);
+      const hasMore = !!(subline || below || it.details || it.bullets?.length);
       if (left || right) add(`<div class="rb rs-line" style="padding-top:${gap}pt"><span>${left}</span><span class="rs-right">${right}</span></div>`, hasMore);
+      if (subline) add(`<div class="rb rs-subline">${subline}</div>`, !!(below || it.details || it.bullets?.length));
       if (below) add(`<div class="rb rs-dateline">${below}</div>`, !!(it.details || it.bullets?.length));
       if (it.details) add(`<p class="rb rs-details">${esc(it.details)}</p>`, !!it.bullets?.length);
       (it.bullets || []).forEach((b, bi) => add(`<ul class="rb rs-bullets"><li style="padding-top:${bi ? 1 : 2}pt">${esc(b)}</li></ul>`));
@@ -1975,7 +1978,7 @@ function searchSourcesHTML(f) {
   const note = (x) => x.id === "web" ? "uses AI credit" : x.id === "jsearch" ? (u?.known ? `${u.remaining} of ${u.limit} requests left` : "uses your RapidAPI requests") : "";
   return `<div class="field" style="margin-top:6px"><label>Search with <span class="hint">only sources that are ready to use are listed. Tick as many as you like</span></label>
     <div class="checks wide">${ready.map((x) => `<label class="check" title="${esc(x.note)}"><input type="checkbox" name="sources" value="${x.id}" ${f.sources.includes(x.id) ? "checked" : ""}><span>${esc(x.name)}${note(x) ? ` <span class="hint">(${esc(note(x))})</span>` : ""}</span></label>`).join("")}</div>
-    <div class="row" style="margin-top:8px;gap:6px"><span class="small muted">Quick pick:</span><button type="button" class="btn small" data-srcset="all">All boards</button><button type="button" class="btn small" data-srcset="free">Free, no key</button><button type="button" class="btn small" data-srcset="keyed">Only my keyed ones</button></div>
+    <div class="row" style="margin-top:16px;gap:8px"><span class="small muted">Quick pick:</span><button type="button" class="btn small" data-srcset="all">All boards</button><button type="button" class="btn small" data-srcset="free">Free, no key</button><button type="button" class="btn small" data-srcset="keyed">Only my keyed ones</button></div>
     ${f.sources.includes("web") ? webPickerHTML() : ""}
   </div>`;
 }
@@ -2093,8 +2096,8 @@ view("companies", "Companies", (main, params) => {
   <div class="card"><div class="grid cols-3">
     <div class="field"><label>Company</label><input type="text" id="coName" value="${esc(S.ui.company || "")}" placeholder="e.g. Buck, Duolingo"></div>
     <div class="field"><label>Role <span class="hint">optional</span></label><input type="text" id="coRole" value="${esc(S.ui.companyRole || "")}"></div>
-    <div class="field" style="grid-column:1 / -1"><label>Company website <span class="hint">optional: I read its About / Values pages myself, as well as or instead of searching</span></label><div class="row" style="flex-wrap:nowrap"><input type="text" id="coUrl" value="${esc(S.ui.companyUrl || "")}" placeholder="acme.com"><label class="check" style="margin:0;white-space:nowrap"><input type="checkbox" id="coSiteOnly" ${S.ui.companySiteOnly ? "checked" : ""}>Only these pages</label></div>
-      <input type="text" id="coLi" style="margin-top:6px" value="${esc(S.ui.companyLinkedin || "")}" placeholder="linkedin.com/company/acme (optional, for companies without a site)"></div>
+    <div class="field" style="grid-column:1 / -1"><label>Company website <span class="hint">optional: I read its About / Values pages myself, as well as or instead of searching</span></label><div class="row" style="flex-wrap:nowrap;margin-top:10px"><input type="text" id="coUrl" value="${esc(S.ui.companyUrl || "")}" placeholder="acme.com"><label class="check" style="margin:0;white-space:nowrap"><input type="checkbox" id="coSiteOnly" ${S.ui.companySiteOnly ? "checked" : ""}>Only these pages</label></div>
+      <input type="text" id="coLi" style="margin-top:12px" value="${esc(S.ui.companyLinkedin || "")}" placeholder="linkedin.com/company/acme (optional, for companies without a site)"></div>
     <div style="grid-column:1 / -1">${webPickerHTML()}</div>
     <div class="field" style="align-self:end"><div class="row"><button class="btn primary" id="coRun"><span class="ai-dot"></span>Research</button><label class="check" style="margin:0"><input type="checkbox" id="coFresh">Ignore cache</label></div></div>
   </div></div>

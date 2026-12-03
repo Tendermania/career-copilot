@@ -338,14 +338,14 @@ dialog .dlg-foot { padding: 12px 20px; border-top: 1px solid var(--border); disp
   /* cards */
   .card { background: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--surface) 70%, var(--bg))); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; }
   .lane { background: color-mix(in srgb, var(--surface) 80%, var(--bg)); border: 1px solid var(--border); }
-  .app-card { background: var(--surface-2); border-radius: 11px; transition: border-color .15s, transform .15s; }
-  .app-card:hover { transform: translateY(-1px); }
+  .app-card { background: var(--surface-2); border-radius: 11px; transition: border-color .15s, box-shadow .15s; }
+  .app-card:hover { border-color: var(--accent); box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 18%, transparent); } /* no movement: shifting the box under the pointer made the hover flicker at its edges */
   .change { background: var(--surface-2); }
   .out-block, .job .desc { background: var(--surface-2); border: 1px solid var(--border); }
 
   /* buttons */
-  .btn { border-radius: 10px; background: var(--surface-2); transition: border-color .15s, transform .15s, background .15s; }
-  .btn:hover { border-color: var(--accent); transform: translateY(-1px); background: var(--surface-2); }
+  .btn { border-radius: 10px; background: var(--surface-2); transition: border-color .15s, box-shadow .15s, background .15s; }
+  .btn:hover { border-color: var(--accent); background: var(--surface-2); box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 18%, transparent); }
   .btn.primary { background: var(--grad); border: 0; color: #fff; box-shadow: 0 8px 24px -8px rgba(124, 92, 255, .8); }
   .btn.primary:hover { filter: brightness(1.08); border: 0; }
   .btn.ghost { background: transparent; }
@@ -465,6 +465,7 @@ dialog .dlg-foot { padding: 12px 20px; border-top: 1px solid var(--border); disp
   .check { vertical-align: top; line-height: 1.3; gap: 8px; }
   .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 18px; align-items: start; }
   .checks.wide { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  .checks { margin: 14px 0 6px; row-gap: 14px; }
   .checks .check { display: flex; align-items: flex-start; margin: 0; min-width: 0; min-height: 22px; }
   .checks .check > input { margin-top: 1px; }
   .checks .check .hint { display: block; margin-top: 1px; }
@@ -616,3 +617,4 @@ img.logo { background: none; box-shadow: none; object-fit: contain; }
 .followup .link { font-size: .74rem; font-weight: 600; }
 @keyframes fuPulse { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 25%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .followup { animation: none; } }
+.rs-subline { margin: 0; }
