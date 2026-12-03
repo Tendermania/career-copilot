@@ -8,6 +8,7 @@ import { loadDotEnv, read, write, isAllowedKey, settings, DEFAULT_BOARDS } from 
 import { analyze } from "./lib/ats.js";
 import { findAiTells, findSkills, norm, AI_TELLS } from "./lib/text.js";
 import { parseConnections, referralCandidates, keepSourced, overview, buildContext, matchCompany, rankConnections, leadQuality, RELATIONSHIPS, LEAD_STATUSES } from "./lib/network.js";
+import { usageFor } from "./lib/usage.js";
 import { searchJobs, verifyPosting, pruneClosed, assess, SOURCE_INFO, AGENCY_DIRECTORY } from "./lib/jobs.js";
 import { experienceYears } from "./lib/fit.js";
 import { parseUpload, resumeToDocx, coverLetterToDocx, resumeToText } from "./lib/files.js";
@@ -27,7 +28,7 @@ const PORT = Number(process.env.PORT) || 5317;
 const HOST = process.env.HOST || "127.0.0.1";
 const MAX_BODY = 25 * 1024 * 1024;
 const COMPANY_TTL = 14 * 86400000;
-const SECRET_KEYS = ["anthropicApiKey", ...Object.keys(COMPAT).map((id) => fieldsFor(id).key), "adzunaAppKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey"];
+const SECRET_KEYS = ["anthropicApiKey", ...Object.keys(COMPAT).map((id) => fieldsFor(id).key), "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey"];
 
 const VERSION = "1.3.0";
 
@@ -75,7 +76,7 @@ function publicSettings() {
 function saveSettings(incoming = {}) {
   const saved = read("settings", {}) || {};
   const next = { ...saved };
-  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "adzunaAppId", "adzunaAppKey", "adzunaCountry", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "serperApiKey", "searchProviders", "disabledSources", "customSites", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks"];
+  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "serperApiKey", "searchProviders", "disabledSources", "customSites", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks"];
   for (const k of allowed) {
     if (!(k in incoming)) continue;
     let v = incoming[k];
@@ -107,7 +108,8 @@ function activeResume() {
 function sourcesStatus() {
   const s = settings();
   const active = {
-    adzuna: !!(s.adzunaAppId && s.adzunaAppKey),
+    jooble: !!s.joobleApiKey,
+    findwork: !!s.findworkApiKey,
     jsearch: !!s.rapidApiKey,
     usajobs: !!(s.usajobsKey && s.usajobsEmail),
     web: aiStatus(s).ready && aiStatus(s).webSearch,
@@ -313,6 +315,7 @@ route("GET", /^\/api\/status$/, () => {
     agencies: AGENCY_DIRECTORY,
     searchProviders: Object.entries(SEARCH_PROVIDERS).map(([id, p]) => ({ id, label: p.label, note: p.note, help: p.help || "", keyed: p.keyed, keyField: p.keyField || "" })),
     searchOrder: searchOrder(s),
+    usage: s.rapidApiKey ? { jsearch: usageFor("jsearch") } : {},
     searchHealth: searchHealth(),
     aiTells: AI_TELLS,
     version: VERSION,
@@ -595,7 +598,7 @@ route("POST", /^\/api\/jobs\/search$/, async (req, m, body) => {
   const listSources = (q.sources || []).filter((x) => x !== "web");
   const [main, web] = await Promise.all([
     listSources.length || !q.sources?.length ? searchJobs({ ...q, sources: listSources }, s, profile) : Promise.resolve({ jobs: [], status: {}, dropped: {}, total: 0 }),
-    wantWeb ? tasks.webJobSearch({ profile: read("profile", {}), queries: q.queries, location: q.location, maxAgeDays: q.maxAgeDays || 30, remoteOnly: q.remoteOnly, gigs: q.gigs }).then((r) => ({ ok: true, r }), (e) => ({ ok: false, e })) : null,
+    wantWeb ? tasks.webJobSearch({ profile: read("profile", {}), queries: q.queries, location: q.location, maxAgeDays: q.maxAgeDays || 30, remoteOnly: q.remoteOnly, gigs: q.gigs, webProviders: Array.isArray(q.webProviders) ? q.webProviders : undefined }).then((r) => ({ ok: true, r }), (e) => ({ ok: false, e })) : null,
   ]);
   if (web) {
     if (web.ok) {

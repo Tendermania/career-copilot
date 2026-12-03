@@ -1642,7 +1642,8 @@ async function runSearch() {
   refreshSlot(key);
   updateNavBusy();
   try {
-    const r = await api("POST", "/api/jobs/search", { queries: csv(f.queries), location: f.location, remoteOnly: f.remoteOnly, maxAgeDays: Number(f.maxAgeDays), types: f.types, gigs: !!f.gigs, sources: f.sources }, { signal: ctrl.signal });
+    const r = await api("POST", "/api/jobs/search", { queries: csv(f.queries), location: f.location, remoteOnly: f.remoteOnly, maxAgeDays: Number(f.maxAgeDays), types: f.types, gigs: !!f.gigs, sources: f.sources, webProviders: web && f.webProviders?.length ? f.webProviders : undefined }, { signal: ctrl.signal });
+    refreshStatus().catch(() => {}); // updates the "requests left" numbers
     r.at = new Date().toISOString();
     S.results.jobs = r;
     for (const j of r.jobs) if (j.verified) S.ui.verify[j.url] = j.verified;
@@ -1917,6 +1918,22 @@ slots.hidden = {
   },
 };
 
+// Which sources this search uses. Only sources that are ready (no key needed, or a key is saved) are listed.
+function searchSourcesHTML(f) {
+  const ready = (S.status.sources || []).filter((x) => x.active && x.enabled !== false);
+  const u = S.status.usage?.jsearch;
+  const note = (x) => x.id === "web" ? "uses AI credit" : x.id === "jsearch" ? (u?.known ? `${u.remaining} of ${u.limit} requests left` : "uses your RapidAPI requests") : "";
+  const wp = S.status.searchOrder || [];
+  const labels = Object.fromEntries((S.status.searchProviders || []).map((p) => [p.id, p.label.replace(/ \(.*\)$/, "")]));
+  f.webProviders ||= [...wp];
+  const showWeb = f.sources.includes("web") && (S.status.ai?.provider || "claude") !== "claude" && wp.length > 1;
+  return `<div class="field" style="margin-top:6px"><label>Search with <span class="hint">only sources that are ready to use are listed. Tick as many as you like</span></label>
+    <div class="checks wide">${ready.map((x) => `<label class="check" title="${esc(x.note)}"><input type="checkbox" name="sources" value="${x.id}" ${f.sources.includes(x.id) ? "checked" : ""}><span>${esc(x.name)}${note(x) ? ` <span class="hint">(${esc(note(x))})</span>` : ""}</span></label>`).join("")}</div>
+    <div class="row" style="margin-top:8px;gap:6px"><span class="small muted">Quick pick:</span><button type="button" class="btn small" data-srcset="all">All boards</button><button type="button" class="btn small" data-srcset="free">Free, no key</button><button type="button" class="btn small" data-srcset="keyed">Only my keyed ones</button></div>
+    ${showWeb ? `<div style="margin-top:12px"><label>Web search through <span class="hint">tick one or several; they are tried in this order</span></label><div class="checks">${wp.map((id) => `<label class="check"><input type="checkbox" name="webProviders" value="${id}" ${f.webProviders.includes(id) ? "checked" : ""}>${esc(labels[id] || id)}</label>`).join("")}</div></div>` : ""}
+  </div>`;
+}
+
 view("jobs", "Jobs", (main, params) => {
   if (params.get("tab")) S.ui.jobsTab = params.get("tab");
   const f = S.ui.searchForm ||= searchDefaults();
@@ -1935,9 +1952,9 @@ view("jobs", "Jobs", (main, params) => {
       <label class="check" title="Also searches “freelance …” and “contract …” versions of your searches, and keeps agency, studio and staffing-firm postings. Use the Posted by filter on the results to narrow to agencies."><input type="checkbox" name="gigs" ${f.gigs ? "checked" : ""}>Include agencies &amp; short-term gigs</label>
       <label class="check posted-within">Posted within <select name="maxAgeDays" class="select-sm">${[3, 7, 14, 30, 60].map((d) => `<option value="${d}" ${+f.maxAgeDays === d ? "selected" : ""}>${d} days</option>`).join("")}</select></label>
     </div>
-    <details><summary class="small" style="cursor:pointer">Types and sources</summary>
+    ${searchSourcesHTML(f)}
+    <details><summary class="small" style="cursor:pointer">Job types</summary>
       <div style="margin-top:10px"><label>Job types <span class="hint">none checked = all</span></label><div class="checks">${JOB_TYPES.filter((t) => t !== "Unspecified").map((t) => `<label class="check"><input type="checkbox" name="types" value="${t}" ${f.types.includes(t) ? "checked" : ""}>${t}</label>`).join("")}</div></div>
-      <div style="margin-top:12px"><label>Sources</label><div class="checks wide">${(S.status.sources || []).filter((s) => s.enabled !== false).map((s) => `<label class="check" title="${esc(s.note)}"><input type="checkbox" name="sources" value="${s.id}" ${f.sources.includes(s.id) ? "checked" : ""} ${s.active ? "" : "disabled"}>${esc(s.name)}${s.active ? "" : ` <span class="hint">(${s.id === "web" ? "needs Claude" : "needs key"})</span>`}${s.id === "web" && s.active ? ' <span class="hint">(uses API credit)</span>' : ""}</label>`).join("")}</div></div>
     </details>
     <div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Search</button><button class="btn ghost" type="button" id="resetSearch">Reset to focus</button></div>
   </form>
@@ -1952,8 +1969,15 @@ view("jobs", "Jobs", (main, params) => {
   if (!form) return;
   form.addEventListener("change", () => {
     const fd = new FormData(form);
-    Object.assign(f, { queries: fd.get("queries"), location: fd.get("location"), remoteOnly: !!fd.get("remoteOnly"), gigs: !!fd.get("gigs"), maxAgeDays: fd.get("maxAgeDays"), types: fd.getAll("types"), sources: fd.getAll("sources") });
+    Object.assign(f, { queries: fd.get("queries"), location: fd.get("location"), remoteOnly: !!fd.get("remoteOnly"), gigs: !!fd.get("gigs"), maxAgeDays: fd.get("maxAgeDays"), types: fd.getAll("types"), sources: fd.getAll("sources"), ...(form.querySelector('[name="webProviders"]') ? { webProviders: fd.getAll("webProviders") } : {}) });
   });
+  form.addEventListener("change", (e) => { if (e.target.name === "sources" && e.target.value === "web") rerender(); });
+  $$("[data-srcset]", form).forEach((b) => b.addEventListener("click", () => {
+    const mode = b.dataset.srcset;
+    const ready = (S.status.sources || []).filter((x) => x.active && x.enabled !== false && x.id !== "web");
+    f.sources = [...ready.filter((x) => mode === "all" || (mode === "free" ? !x.keyed : x.keyed)).map((x) => x.id), ...(f.sources.includes("web") ? ["web"] : [])];
+    rerender();
+  }));
   form.addEventListener("input", (e) => { if (e.target.name === "queries" || e.target.name === "location") f[e.target.name] = e.target.value; });
   form.addEventListener("submit", (e) => { e.preventDefault(); form.dispatchEvent(new Event("change")); if (!f.sources.length) return toast("Pick at least one source.", "bad"); runSearch(); });
   $("#resetSearch").addEventListener("click", () => { S.ui.searchForm = searchDefaults(); rerender(); });
@@ -3440,6 +3464,20 @@ function searchRowsHTML(s, keyField) {
   }).join("");
 }
 
+// Shown in Settings once a RapidAPI key is saved. The numbers come from RapidAPI's own response headers.
+function usageCardHTML() {
+  const u = S.status.usage?.jsearch;
+  if (!u) return "";
+  const pct = u.known && u.limit ? Math.min(100, Math.round((u.used / u.limit) * 100)) : 0;
+  const low = u.known && u.limit && u.remaining / u.limit <= 0.2;
+  return `<div class="card"><h2>JSearch usage <span class="hint">your RapidAPI plan</span></h2>
+    ${u.known ? `<div class="meter"><div class="meter-fill ${low ? "low" : ""}" style="width:${pct}%"></div></div>
+      <p style="margin:8px 0 0"><b>${u.remaining.toLocaleString()}</b> of ${u.limit.toLocaleString()} requests left${u.resetAt ? ` · resets ${new Date(u.resetAt).toLocaleDateString()}` : ""}</p>
+      <p class="small muted" style="margin:4px 0 0">Reported by RapidAPI${u.at ? ` ${ago(u.at)}` : ""}, on your last search that used JSearch. It updates each time you search with it.</p>`
+    : `<p style="margin-top:0">No usage numbers yet. RapidAPI reports your remaining requests with every response, so run one search with JSearch ticked and this fills in.</p>`}
+    <p class="small muted" style="margin:8px 0 0">This app has sent <b>${u.monthCalls}</b> JSearch request${u.monthCalls === 1 ? "" : "s"} this month from this computer. Each search costs 1 request. Use of the same key from anywhere else isn't in that count.</p></div>`;
+}
+
 // Settings block for a local AI server (Ollama, LM Studio, llama.cpp, Jan). One place for its guide, presets and connection test.
 function localAiHTML(pv, s, keyField) {
   return `<div data-prov="${pv.id}" ${s.aiProvider === pv.id ? "" : "hidden"}>
@@ -3460,9 +3498,9 @@ function localAiHTML(pv, s, keyField) {
 view("settings", "Settings", async (main) => {
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}<div class="loading"><div class="spinner"></div>Loading…</div>`;
   let s;
-  try { s = await api("GET", "/api/state/settings"); } catch (e) { main.innerHTML = errorHTML(e); return; }
-  const keyField = (k, label, hint, href) => `<div class="field"><label>${label} ${href ? `<a class="hint" href="${href}" target="_blank" rel="noopener">get one ↗</a>` : ""}</label>
-    <div class="row" style="flex-wrap:nowrap"><input type="password" name="${k}" autocomplete="off" placeholder="${s[`${k}Set`] ? `Saved: ${esc(s[k])}${s[`${k}FromEnv`] ? " (from .env)" : ""}` : "Not set"}">${s[`${k}Set`] && !s[`${k}FromEnv`] ? `<button type="button" class="btn small ghost danger" data-clear="${k}">Remove</button>` : ""}</div>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+  try { s = await api("GET", "/api/state/settings"); await refreshStatus().catch(() => {}); } catch (e) { main.innerHTML = errorHTML(e); return; }
+  const keyField = (k, label, hint, href) => `<div class="field"><div class="keyhead"><label>${label} ${href ? `<a class="hint" href="${href}" target="_blank" rel="noopener">get one ↗</a>` : ""}</label>${s[`${k}Set`] && !s[`${k}FromEnv`] ? `<button type="button" class="linkbtn" data-clear="${k}">Remove</button>` : ""}</div>
+    <input type="password" name="${k}" autocomplete="off" placeholder="${s[`${k}Set`] ? `Saved: ${esc(s[k])}${s[`${k}FromEnv`] ? " (from .env)" : ""}` : "Not set"}">${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
   const theme = ls.get("theme", "system");
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}
   <form id="setForm" class="stack" autocomplete="off">
@@ -3487,17 +3525,18 @@ view("settings", "Settings", async (main) => {
       <p class="small muted" style="margin-top:0">Company check, the AI web search source, the AI web hunt and finding people on the web need live web results. For any AI other than Claude, the app runs the search itself and your AI reads what comes back. <b>Connect as many search providers as you like:</b> the app tries them from the top, and when one is out of requests, rate limited or blocked it switches to the next one automatically and skips the paused one for a while.</p>
       <div id="sOrder" class="sorder">${searchRowsHTML(s, keyField)}</div>
     </div>
-    <div class="card"><h2>Job search keys <span class="hint">all optional; check each provider's current pricing</span></h2>
+    <div class="card"><h2>Job search keys <span class="hint">all optional; free-plan sources, check each provider's current limits</span></h2>
       <div class="grid cols-3">
-        <div class="field"><label>Adzuna app ID <a class="hint" href="https://developer.adzuna.com/" target="_blank" rel="noopener">get one ↗</a></label><input type="text" name="adzunaAppId" value="${esc(s.adzunaAppId)}"></div>
-        ${keyField("adzunaAppKey", "Adzuna app key", "")}
-        <div class="field"><label>Adzuna country</label><select name="adzunaCountry">${["us", "gb", "ca", "au", "de", "fr", "nl", "in", "nz", "sg", "za", "at", "be", "br", "ch", "es", "it", "mx", "pl"].map((c) => `<option ${s.adzunaCountry === c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
+        ${keyField("rapidApiKey", "RapidAPI key (JSearch)", "Free plan on RapidAPI, with a small monthly request limit. Covers LinkedIn, Indeed, Glassdoor, ZipRecruiter via Google for Jobs.", "https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch")}
+        ${keyField("joobleApiKey", "Jooble API key", "Free key. International job aggregator.", "https://jooble.org/api/about")}
+        ${keyField("findworkApiKey", "Findwork API key", "Free key. Tech, design and remote roles.", "https://findwork.dev/developers/")}
       </div>
-      <div class="grid cols-2" style="margin-top:14px">
-        ${keyField("rapidApiKey", "RapidAPI key (JSearch)", "Subscribe to JSearch's free plan on RapidAPI. Covers LinkedIn, Indeed, Glassdoor, ZipRecruiter via Google for Jobs.", "https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch")}
+      <h4 style="margin:18px 0 8px">USAJOBS <span class="hint">US federal jobs; free key, plus the email you registered with</span></h4>
+      <div class="grid cols-2">
         ${keyField("usajobsKey", "USAJOBS key", "", "https://developer.usajobs.gov/apirequest/")}
-        <div class="field"><label>USAJOBS email <span class="hint">the one you registered with</span></label><input type="email" name="usajobsEmail" value="${esc(s.usajobsEmail)}"></div>
+        <div class="field"><label>USAJOBS email</label><input type="email" name="usajobsEmail" value="${esc(s.usajobsEmail)}"></div>
       </div></div>
+    ${usageCardHTML()}
     <div class="card"><h2>Company career boards</h2><p class="small muted">Board names from the company's careers URL, e.g. boards.greenhouse.io/<b>figma</b>, jobs.lever.co/<b>name</b>, jobs.ashbyhq.com/<b>name</b>. Add studios you'd love to work at.</p>
       <div class="grid cols-3">${[["greenhouseBoards", "Greenhouse"], ["leverBoards", "Lever"], ["ashbyBoards", "Ashby"]].map(([k, l]) => `<div class="field"><label>${l}</label><textarea name="${k}" style="min-height:140px">${esc((s[k] || []).join("\n"))}</textarea></div>`).join("")}</div>
       <button type="button" class="btn small ghost" id="resetBoards">Reset to defaults</button></div>
@@ -3517,11 +3556,11 @@ view("settings", "Settings", async (main) => {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), adzunaAppId: fd.get("adzunaAppId"), adzunaCountry: fd.get("adzunaCountry"), searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
+    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
     const compat = (S.status.providers || []).filter((pv) => pv.id !== "claude");
     for (const pv of compat) { const m = fd.get(`${pv.id}Model`); if (m !== null) body[`${pv.id}Model`] = m; }
     for (const id of ["custom", "local"]) if (fd.get(`${id}BaseUrl`) !== null) body[`${id}BaseUrl`] = fd.get(`${id}BaseUrl`);
-    for (const k of ["anthropicApiKey", ...compat.map((pv) => `${pv.id}ApiKey`), "adzunaAppKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey"]) if (fd.get(k)) body[k] = fd.get(k);
+    for (const k of ["anthropicApiKey", ...compat.map((pv) => `${pv.id}ApiKey`), "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey"]) if (fd.get(k)) body[k] = fd.get(k);
     try {
       await api("PUT", "/api/state/settings", body);
       await refreshStatus();

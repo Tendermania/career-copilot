@@ -13,7 +13,7 @@ browser UI. Built for motion designers first, and works for any field.
   then a tailored resume that keeps your format. Titles, companies, dates and section order are locked to your original. You
   accept or reject every change.
 - **Jobs**: currently open postings from Remotive, Himalayas, Jobicy, RemoteOK,
-  Arbeitnow and company boards (Greenhouse, Lever, Ashby). Optional keyed sources: Adzuna,
+  Arbeitnow and company boards (Greenhouse, Lever, Ashby). Optional keyed sources: Jooble, Findwork,
   JSearch (LinkedIn/Indeed/Glassdoor via Google for Jobs) and USAJOBS. An optional AI web search
   covers studio sites and niche boards (Motionographer, School of Motion, ProductionHUB…).
   Expired and old postings are dropped and duplicates merged. Each job shows its type
@@ -108,7 +108,8 @@ Add keys in **Settings** (or in a `.env` file, see below).
 | DeepSeek API key (alternative to Claude) | The same AI features, including company research and AI web job search, which use the web search below | [platform.deepseek.com](https://platform.deepseek.com/api_keys) → API keys (top up your balance) |
 | Local AI (no key) | The same AI features, including company research and AI web job search, which use the web search below. Runs on your own computer, free, and nothing you write leaves it | Install [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai), download a model, turn on its local server, then pick **Local AI** in Settings |
 | Search keys: Brave, Tavily, Serper (optional, any number) | Steadier web search for non-Claude AIs. Add several: the app tries them in the order you set and switches to the next one when one is out of requests, rate limited or blocked. Without any, it uses DuckDuckGo (no key, often blocked). Check each provider's current pricing before signing up | [brave.com/search/api](https://brave.com/search/api/), [tavily.com](https://tavily.com), [serper.dev](https://serper.dev) |
-| Adzuna app ID + key | Adzuna (large job aggregator) | [developer.adzuna.com](https://developer.adzuna.com/) → register → create an app |
+| Jooble API key | Jooble (international aggregator) | [jooble.org/api/about](https://jooble.org/api/about) → request a free key |
+| Findwork API key | Findwork (tech, design, remote roles) | [findwork.dev/developers](https://findwork.dev/developers/) → free key |
 | RapidAPI key | JSearch: LinkedIn, Indeed, Glassdoor, ZipRecruiter via Google for Jobs | [rapidapi.com](https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch) → subscribe to JSearch (free plan) → copy `X-RapidAPI-Key` |
 | USAJOBS key + email | US federal jobs | [developer.usajobs.gov](https://developer.usajobs.gov/apirequest/) → request an API key (use the same email in Settings) |
 
@@ -120,8 +121,8 @@ ANTHROPIC_API_KEY=sk-ant-...
 CLAUDE_MODEL=claude-opus-5-5
 DEEPSEEK_API_KEY=sk-...
 DEEPSEEK_MODEL=deepseek-v4-flash
-ADZUNA_APP_ID=...
-ADZUNA_APP_KEY=...
+JOOBLE_API_KEY=...
+FINDWORK_API_KEY=...
 RAPIDAPI_KEY=...
 USAJOBS_KEY=...
 USAJOBS_EMAIL=you@example.com

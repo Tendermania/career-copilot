@@ -580,3 +580,12 @@ img.logo { background: none; box-shadow: none; object-fit: contain; }
 .srow { padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: color-mix(in srgb, var(--bg) 40%, transparent); }
 .srow .field { margin: 12px 0 0; }
 .srow > .hint { margin-top: 10px; }
+
+/* Key fields: the Remove action sits on the label line instead of squeezing the input. */
+.keyhead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.keyhead label { margin-bottom: 6px; }
+.linkbtn { background: none; border: 0; padding: 0; font: inherit; font-size: 12.5px; color: var(--bad); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.linkbtn:hover { opacity: .8; }
+.meter { height: 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
+.meter-fill { height: 100%; background: var(--accent); border-radius: 999px; }
+.meter-fill.low { background: var(--warn); }

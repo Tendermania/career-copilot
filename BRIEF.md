@@ -41,7 +41,7 @@ or API keys: all user data lives in `data/` (gitignored).
    plus the tips in `ATS_TIPS`. Also flags AI-sounding phrases (`findAiTells` in `lib/text.js`).
 7. **Job search across the web** (`lib/jobs.js`, done): Remotive, Himalayas, Jobicy, RemoteOK,
    The Muse, Arbeitnow, Greenhouse/Lever/Ashby company boards (defaults in `lib/store.js`,
-   editable), plus keyed Adzuna, JSearch (LinkedIn/Indeed/Glassdoor via RapidAPI), USAJOBS,
+   editable), plus keyed Jooble, Findwork, JSearch (LinkedIn/Indeed/Glassdoor via RapidAPI), USAJOBS,
    and an AI web-search source (`webJobSearch`) for studio sites and niche boards
    (Motionographer, School of Motion, ProductionHUB, Mandy, Working Not Working…).
    **Only ongoing jobs**: drop expired and older-than-N-days postings, dedupe across sources
@@ -68,7 +68,7 @@ or API keys: all user data lives in `data/` (gitignored).
     dates, contacts, notes, follow-up date, which resume version and cover letter were used.
     Dashboard shows follow-ups due, new matches, and next actions.
 13. **Settings**: Anthropic API key, model (default `claude-opus-5-5`), server-side fallbacks
-    toggle (on by default), Adzuna/RapidAPI/USAJOBS keys, company board lists. Show which
+    toggle (on by default), Jooble/Findwork/RapidAPI/USAJOBS keys, company board lists. Show which
     sources are active. Everything without a key (ATS check, free job sources, tracker) must
     still work.
 
