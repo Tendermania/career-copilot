@@ -48,7 +48,7 @@ function seed() {
       activeFocusId: DEFAULT_FOCUS.id,
     });
   }
-  for (const [k, v] of [["resumes", { activeId: null, items: [] }], ["tracker", { items: [] }], ["saved-jobs", { items: [] }], ["documents", { items: [] }], ["companies", {}], ["leads", { items: [], targets: [], dismissed: [], plan: null }], ["connections", { importedAt: null, items: [], ai: null }]]) {
+  for (const [k, v] of [["resumes", { activeId: null, items: [] }], ["tracker", { items: [] }], ["saved-jobs", { items: [] }], ["documents", { items: [] }], ["companies", {}], ["target-companies", { items: [] }], ["leads", { items: [], targets: [], dismissed: [], plan: null }], ["connections", { importedAt: null, items: [], ai: null }]]) {
     if (!read(k)) write(k, v);
   }
 }
@@ -521,6 +521,33 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
     const entry = { data: r.data, sources: [...(r.sources || []), ...site.sources], fetchedAt: new Date().toISOString(), model: r.model, ...((input.companyUrl || input.linkedinUrl) ? { siteUrl: [input.companyUrl, input.linkedinUrl].map((x) => String(x || "").trim()).filter(Boolean).join(" ") } : {}), ...(site.error ? { siteError: site.error } : {}), ...(r.fellBackToSite ? { fellBackToSite: r.fellBackToSite } : {}) };
     write("briefs", { ...cache, [ck]: entry });
     return { ...entry, cached: false, usage: r.usage };
+  }
+  if (name === "targetFit") {
+    if (!input.company) throw fail(400, "Which company?");
+    const resume = activeResume();
+    const dataUsed = [], dataMissing = [];
+    if (resume) dataUsed.push("your active resume"); else dataMissing.push("a resume (add one in Resumes)");
+    const p = input.profile || {};
+    if (p.whoIAm || p.whatIDo || p.proudestWork) dataUsed.push("your profile (about you)"); else dataMissing.push("the About-you fields in Profile");
+    // Optionally read the person's own site / portfolio.
+    let mySiteText = "";
+    if (input.checkMySite) {
+      const link = (p.links || []).find((l) => l && !/linkedin\.com/i.test(l));
+      if (!link) dataMissing.push("your own site (add a portfolio link in Profile)");
+      else try { mySiteText = (await readCompanySite(link)).text; dataUsed.push(`your site (${link})`); } catch (e) { dataMissing.push(`your site could not be read (${String(e.message || e).slice(0, 80)})`); }
+    }
+    // The company's own site, if given.
+    const site = await loadSite(input);
+    if (input.siteText) dataUsed.push("the company's website"); else if (site.error) dataMissing.push(`the company site could not be read (${site.error.slice(0, 80)})`);
+    const research = (read("companies", {}) || {})[key(input.company)]?.data;
+    if (research) dataUsed.push("your saved Company check"); else dataMissing.push("a Company check (ratings, news) for this company");
+    // People already known here: from the person's own leads and imported connections (real data, never AI-made).
+    const n = networkInputs({ job: { company: input.company, title: input.role || "" } });
+    const cand = referralCandidates({ company: input.company, ctx: contextFrom(n), connections: n.connections, leads: n.leadsStore.items || [], dismissed: n.leadsStore.dismissed || [], focus: n.focus });
+    const known = [...cand.leads.map((l) => `${l.name}, ${l.title || "?"} (lead; status: ${l.status})`), ...cand.atCompany.slice(0, 10).map((c) => `${c.name}, ${c.position || "?"} (LinkedIn connection)`)];
+    if (known.length) dataUsed.push("your leads and LinkedIn connections here"); else dataMissing.push(n.connections.length ? "any connections at this company" : "your LinkedIn connections (import them in Networking)");
+    const r = await fn({ ...input, resume, mySiteText, research, known, dataUsed, dataMissing });
+    return { ...r, contacts: { leads: cand.leads.slice(0, 10).map((l) => ({ name: l.name, title: l.title, status: l.status })), connections: cand.atCompany.slice(0, 10).map((c) => ({ name: c.name, position: c.position, url: c.url, roleType: c.roleType })), links: cand.links }, sources: [...(r.sources || []), ...site.sources], fetchedAt: new Date().toISOString() };
   }
   if (name === "evaluate") {
     const text = input.resume?.text || (input.resume?.structured ? resumeToText(input.resume.structured) : "");
