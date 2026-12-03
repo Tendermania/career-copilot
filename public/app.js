@@ -3463,7 +3463,7 @@ view("settings", "Settings", async (main) => {
       <div class="field"><label for="searchProv">Search provider</label><select name="searchProvider" id="searchProv" style="max-width:360px">${(S.status.searchProviders || []).map((p) => `<option value="${p.id}" ${(s.searchProvider || "duckduckgo") === p.id ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
       ${(S.status.searchProviders || []).map((p) => `<div data-sprov="${p.id}" ${(s.searchProvider || "duckduckgo") === p.id ? "" : "hidden"}>${p.keyed ? keyField(p.keyField, `${p.label} key`, esc(p.note), p.help) : `<div class="hint">${esc(p.note)}</div>`}</div>`).join("")}
     </div>
-    <div class="card"><h2>Job search keys <span class="hint">all optional, all free tiers</span></h2>
+    <div class="card"><h2>Job search keys <span class="hint">all optional; check each provider's current pricing</span></h2>
       <div class="grid cols-2">
         <div class="field"><label>Adzuna app ID <a class="hint" href="https://developer.adzuna.com/" target="_blank" rel="noopener">get one ↗</a></label><input type="text" name="adzunaAppId" value="${esc(s.adzunaAppId)}"></div>
         ${keyField("adzunaAppKey", "Adzuna app key", "")}
