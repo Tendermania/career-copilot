@@ -78,7 +78,7 @@ function publicSettings() {
 function saveSettings(incoming = {}) {
   const saved = read("settings", {}) || {};
   const next = { ...saved };
-  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "serperApiKey", "searchProviders", "disabledSources", "customSites", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks"];
+  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "serperApiKey", "searchProviders", "disabledSources", "customSites", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks", "followUpDays"];
   for (const k of allowed) {
     if (!(k in incoming)) continue;
     let v = incoming[k];
@@ -86,6 +86,7 @@ function saveSettings(incoming = {}) {
     if (SECRET_KEYS.includes(k) && typeof v === "string" && v.includes("••")) continue;
     if (k.endsWith("Boards")) v = (Array.isArray(v) ? v : String(v || "").split(/[\s,]+/)).map((x) => x.trim()).filter(Boolean);
     if (k === "useFallbacks") v = !!v;
+    if (k === "followUpDays") v = Math.min(60, Math.max(1, Math.round(Number(v)) || 5));
     // Lists: search provider order, switched-off job sources, and extra sites (one per line).
     if (k === "searchProviders" || k === "disabledSources") v = (Array.isArray(v) ? v : String(v || "").split(/[\s,]+/)).map((x) => String(x).trim()).filter(Boolean);
     if (k === "customSites") v = siteDomains(Array.isArray(v) ? v : String(v || "").split(/[\n,]+/));
@@ -321,6 +322,7 @@ route("GET", /^\/api\/status$/, () => {
     aiReady: aiStatus(s).ready,
     model: s.model,
     useFallbacks: s.useFallbacks,
+    followUpDays: s.followUpDays,
     resumes: (r.items || []).length,
     activeResumeId: r.activeId,
     sources: sourcesStatus(),

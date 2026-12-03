@@ -763,8 +763,12 @@ const pageHead = (title, sub, actions = "") => `<div class="page-head"><div><h1>
 // ================= Dashboard =================
 const STATUSES = ["saved", "applied", "interviewing", "offer", "rejected", "ghosted"];
 const STATUS_LABEL = { saved: "Saved", applied: "Applied", interviewing: "Interviewing", offer: "Offer", rejected: "Rejected", ghosted: "Ghosted" };
+// Days after applying that the follow-up reminder appears (Settings, default 5).
+const followUpDays = () => Math.min(60, Math.max(1, Number(S.status?.followUpDays) || 5));
+const dayAfter = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+// A reminder that was cleared stays cleared for good.
 function isFollowUpDue(t) {
-  return !t.archived && t.followUpAt && t.followUpAt <= today() && ["saved", "applied", "interviewing"].includes(t.status);
+  return !t.archived && !t.followUpDone && t.followUpAt && t.followUpAt <= today() && ["saved", "applied", "interviewing"].includes(t.status);
 }
 
 view("dashboard", "Dashboard", (main) => {
@@ -1495,7 +1499,7 @@ slots.evaluate = {
       const j = S.ui.job;
       if (!j.title && !j.company) return toast("Add the job title and company first.", "bad");
       trackJob({ id: j.id || `manual:${uid()}`, title: j.title, company: j.company, url: j.url, location: j.location, type: j.type, salary: j.salary, description: j.description }, b.dataset.track, { resumeId: pickedResume()?.id || "" });
-      toast(b.dataset.track === "applied" ? "Marked as applied. Follow-up set for a week from now." : "Added to tracker");
+      toast(b.dataset.track === "applied" ? `Marked as applied. Follow-up reminder set for ${followUpDays()} days from now.` : "Added to tracker");
       renderNav();
     });
     $("#evSave", el)?.addEventListener("click", () => saveOrUpdateDoc("evaluation", `Evaluation: ${S.ui.job.title || "job"} @ ${S.ui.job.company || ""}`, { ...r.data, edited: el.innerText }));
@@ -1791,7 +1795,7 @@ function trackJob(j, status = "saved", extra = {}) {
   }
   // Marking applied moves a saved entry forward; it never moves an interview back.
   if (status === "applied" && t.status === "saved") {
-    Object.assign(t, { status: "applied", appliedAt: t.appliedAt || today(), followUpAt: t.followUpAt || addDays(7), ...extra });
+    Object.assign(t, { status: "applied", appliedAt: t.appliedAt || today(), followUpAt: t.followUpAt || addDays(followUpDays()), ...extra });
     (t.history ||= []).push({ status: "applied", at: new Date().toISOString() });
   }
   save("tracker");
@@ -2251,7 +2255,7 @@ function editLead(lead = null, preset = {}) {
     <div class="field"><label>How you know them <span class="hint">shared school, project, event, mutual friend</span></label><input type="text" name="howKnow" value="${esc(l.howKnow)}"></div>
     <div class="field"><label>Notes <span class="hint">their work, what you talked about, why this lead is or isn't good</span></label><textarea name="notes">${esc(l.notes)}</textarea></div>
     <div class="grid cols-2"><div class="field"><label>Next action</label><input type="text" name="nextAction" value="${esc(l.nextAction)}" placeholder="Send first note"></div>
-      <div class="field"><label>Do it by</label><div class="row" style="flex-wrap:nowrap"><input type="date" name="nextActionAt" value="${esc(l.nextActionAt)}"><button type="button" class="btn small" data-plus="3">+3d</button><button type="button" class="btn small" data-plus="7">+7d</button></div></div></div>
+      <div class="field"><label>Do it by</label><div class="row" style="flex-wrap:nowrap"><input type="date" name="nextActionAt" value="${esc(l.nextActionAt)}"><button type="button" class="btn small" data-plus="3">+3d</button><button type="button" class="btn small" data-plus="${followUpDays()}" title="Set from the date applied">+${followUpDays()}d</button></div></div></div>
     ${l.interactions?.length ? `<h4>Contact history</h4><ul class="plain small">${l.interactions.map((i) => `<li><b>${fmtDate(i.at)}</b> · ${esc(i.type)}${i.note ? `: ${esc(i.note)}` : ""}</li>`).join("")}</ul>` : ""}
   </div><div class="dlg-foot">${isNew ? "" : `<button type="button" class="btn ghost danger" data-delete>Delete</button>`}<span class="grow"></span><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" value="save">Save</button></div></form>`, {
     onOpen: (dlg) => {
@@ -3193,7 +3197,7 @@ function editApplication(t = null) {
       <div class="field"><label>Role</label><input type="text" name="role" value="${esc(t.role)}" required></div>
       <div class="field"><label>Status</label><select name="status">${STATUSES.map((s) => `<option value="${s}" ${t.status === s ? "selected" : ""}>${STATUS_LABEL[s]}</option>`).join("")}</select></div>
       <div class="field"><label>Type</label><select name="type"><option value="">—</option>${JOB_TYPES.map((x) => `<option ${t.type === x ? "selected" : ""}>${x}</option>`).join("")}</select></div>
-      <div class="field"><label>Applied on</label><input type="date" name="appliedAt" value="${esc(t.appliedAt)}"></div>
+      <div class="field"><label>Date applied <span class="hint">back-date it if you applied earlier</span></label><input type="date" name="appliedAt" value="${esc(t.appliedAt)}" max="${today()}"></div>
       <div class="field"><label>Follow up on</label><div class="row" style="flex-wrap:nowrap"><input type="date" name="followUpAt" value="${esc(t.followUpAt)}"><button type="button" class="btn small" data-plus="7">+7d</button></div></div>
       <div class="field"><label>Posting URL</label><input type="url" name="url" value="${esc(t.url)}"></div>
       <div class="field"><label>Salary / rate</label><input type="text" name="salary" value="${esc(t.salary)}"></div>
@@ -3208,11 +3212,13 @@ function editApplication(t = null) {
   </div><div class="dlg-foot">${isNew ? "" : `<button type="button" class="btn ghost danger" data-delete>Delete</button><button type="button" class="btn ghost" data-archive>${t.archived ? "Restore" : "Archive"}</button><button type="button" class="btn ghost" data-use>Use this job in tools</button>`}<span class="grow"></span><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" value="save">Save</button></div></form>`, {
     onOpen: (dlg) => {
       const f = $("form", dlg);
-      $("[data-plus]", dlg).addEventListener("click", () => (f.followUpAt.value = addDays(7)));
+      $("[data-plus]", dlg).addEventListener("click", () => (f.followUpAt.value = dayAfter(f.appliedAt.value || today(), followUpDays())));
       f.status.addEventListener("change", () => {
         if (f.status.value === "applied" && !f.appliedAt.value) f.appliedAt.value = today();
-        if (["applied", "interviewing"].includes(f.status.value) && !f.followUpAt.value) f.followUpAt.value = addDays(7);
+        if (["applied", "interviewing"].includes(f.status.value) && !f.followUpAt.value) f.followUpAt.value = dayAfter(f.appliedAt.value || today(), followUpDays());
       });
+      // Entering an earlier application date moves the reminder with it (unless you set your own).
+      f.appliedAt.addEventListener("change", () => { if (f.appliedAt.value && ["applied", "interviewing"].includes(f.status.value) && (!f.followUpAt.value || f.followUpAt.value === (f.followUpAt.dataset.auto || t.followUpAt))) { f.followUpAt.value = dayAfter(f.appliedAt.value, followUpDays()); f.followUpAt.dataset.auto = f.followUpAt.value; } });
       $("[data-delete]", dlg)?.addEventListener("click", () => {
         if (!confirm("Delete this application?")) return;
         S.tracker.items = S.tracker.items.filter((x) => x.id !== t.id);
@@ -3226,7 +3232,9 @@ function editApplication(t = null) {
       f.addEventListener("submit", () => {
         const fd = Object.fromEntries(new FormData(f));
         if (fd.status !== t.status || isNew) (t.history ||= []).push({ status: fd.status, at: new Date().toISOString() });
+        const dateMoved = fd.followUpAt !== (t.followUpAt || "");
         Object.assign(t, fd);
+        if (dateMoved) delete t.followUpDone; // a new reminder date makes the reminder live again
         if (t.archived) t.archived = true;
         const i = S.tracker.items.findIndex((x) => x.id === t.id);
         if (i >= 0) S.tracker.items[i] = t;
@@ -3287,8 +3295,8 @@ view("tracker", "Tracker", (main) => {
   const scopeLabel = month ? monthLabel(month) : show === "archived" ? "archived" : "total";
   const acts = (t) => `<span class="tact"><button class="link" data-tact="archive" data-id="${esc(t.id)}">${t.archived ? "Restore" : "Archive"}</button><button class="link danger" data-tact="delete" data-id="${esc(t.id)}">Delete</button></span>`;
   const card = (t) => `<div class="app-card ${t.archived ? "dim" : ""}" data-app="${esc(t.id)}" tabindex="0" role="button"><b>${esc(t.role)}</b><div class="muted">${esc(t.company)}</div>${leadCount(t) ? `<div class="small"><span class="badge accent">${leadCount(t)} lead${leadCount(t) > 1 ? "s" : ""} here</span></div>` : ""}
-      ${t.appliedAt ? `<div class="small faint">Applied ${fmtDate(t.appliedAt)}</div>` : ""}${isFollowUpDue(t) ? `<div class="due">Follow up due</div>` : t.followUpAt && !t.archived && ["applied", "interviewing", "saved"].includes(t.status) ? `<div class="small faint">Follow up ${fmtDate(t.followUpAt)}</div>` : ""}${acts(t)}</div>`;
-  const rows = (list) => list.map((t) => `<tr data-app="${esc(t.id)}" class="${t.archived ? "dim" : ""}" style="cursor:pointer"><td><b>${esc(t.role)}</b></td><td>${esc(t.company)}</td><td>${STATUS_LABEL[t.status]}${t.archived ? ' <span class="badge">archived</span>' : ""}</td><td>${fmtDate(t.appliedAt)}</td><td ${isFollowUpDue(t) ? 'style="color:var(--bad);font-weight:600"' : ""}>${t.archived ? "" : fmtDate(t.followUpAt)}</td><td>${esc(t.type)}</td><td>${leadCount(t) || ""}</td><td class="small">${esc(resumeById(t.resumeId)?.name || "")}</td><td>${acts(t)}</td></tr>`).join("");
+      ${t.appliedAt ? `<div class="small faint">Applied ${fmtDate(t.appliedAt)}</div>` : ""}${isFollowUpDue(t) ? `<div class="followup" title="Reminder: it's been ${followUpDays()}+ days since you applied"><span>⏰ Time to follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}" aria-label="Clear this reminder for good">Clear</button></div>` : t.followUpAt && !t.archived && ["applied", "interviewing", "saved"].includes(t.status) ? `<div class="small faint">Follow up ${fmtDate(t.followUpAt)}</div>` : ""}${acts(t)}</div>`;
+  const rows = (list) => list.map((t) => `<tr data-app="${esc(t.id)}" class="${t.archived ? "dim" : ""}" style="cursor:pointer"><td><b>${esc(t.role)}</b></td><td>${esc(t.company)}</td><td>${STATUS_LABEL[t.status]}${t.archived ? ' <span class="badge">archived</span>' : ""}</td><td>${fmtDate(t.appliedAt)}</td><td ${isFollowUpDue(t) ? 'style="color:var(--bad);font-weight:600"' : ""}>${t.archived ? "" : isFollowUpDue(t) ? `<span class="followup"><span>⏰ Time to follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}">Clear</button></span>` : t.followUpDone ? "" : fmtDate(t.followUpAt)}</td><td>${esc(t.type)}</td><td>${leadCount(t) || ""}</td><td class="small">${esc(resumeById(t.resumeId)?.name || "")}</td><td>${acts(t)}</td></tr>`).join("");
   const head = `<thead><tr><th>Role</th><th>Company</th><th>Status</th><th>Applied</th><th>Follow up</th><th>Type</th><th>Leads</th><th>Resume</th><th></th></tr></thead>`;
 
   let body;
@@ -3349,7 +3357,7 @@ view("tracker", "Tracker", (main) => {
   $$("[data-tm]", main).forEach((b) => b.addEventListener("click", () => { S.ui.trackerMode = b.dataset.tm; rerender(); }));
   main.addEventListener("click", (e) => {
     const act = e.target.closest("[data-tact]");
-    if (act) { e.stopPropagation(); return act.dataset.tact === "delete" ? deleteApp(act.dataset.id) : archiveApp(act.dataset.id, !all.find((x) => x.id === act.dataset.id)?.archived); }
+    if (act) { e.stopPropagation(); if (act.dataset.tact === "fudone") { const x = S.tracker.items.find((y) => y.id === act.dataset.id); if (x) { x.followUpDone = true; save("tracker"); renderNav(); rerender(); } return; } return act.dataset.tact === "delete" ? deleteApp(act.dataset.id) : archiveApp(act.dataset.id, !all.find((x) => x.id === act.dataset.id)?.archived); }
     const a = e.target.closest("[data-app]");
     if (a) editApplication(S.tracker.items.find((x) => x.id === a.dataset.app));
   });
@@ -3581,6 +3589,9 @@ view("settings", "Settings", async (main) => {
   const theme = ls.get("theme", "system");
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}
   <form id="setForm" class="stack" autocomplete="off">
+    <div class="card"><h2>Follow-up reminders</h2>
+      <p class="small muted">After you mark a job as applied, a one-time "Time to follow up" reminder shows on it in the Tracker. Clear it and it stays cleared.</p>
+      <div class="field"><label for="fuDays">Remind me after</label><select name="followUpDays" id="fuDays" style="max-width:200px">${[2, 3, 5, 7, 10, 14].map((n) => `<option value="${n}" ${(+s.followUpDays || 5) === n ? "selected" : ""}>${n} days</option>`).join("")}</select></div></div>
     <div class="card"><h2>AI provider</h2>
       <p class="small muted">Used for evaluation, tailoring, resume structuring, cover letters, outreach, referral plans and interview prep. Billed to your own account with that provider.</p>
       <div class="field"><label for="aiProv">Provider</label><select name="aiProvider" id="aiProv" style="max-width:360px">${(S.status.providers || []).map((pv) => `<option value="${pv.id}" ${(s.aiProvider || "claude") === pv.id ? "selected" : ""}>${esc(pv.label)}</option>`).join("")}</select><div class="hint">Pick the AI you have a key for. Switch any time; each provider remembers its own key.</div></div>
@@ -3633,7 +3644,7 @@ view("settings", "Settings", async (main) => {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
+    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), followUpDays: Number(fd.get("followUpDays")) || 5, searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
     const compat = (S.status.providers || []).filter((pv) => pv.id !== "claude");
     for (const pv of compat) { const m = fd.get(`${pv.id}Model`); if (m !== null) body[`${pv.id}Model`] = m; }
     for (const id of ["custom", "local"]) if (fd.get(`${id}BaseUrl`) !== null) body[`${id}BaseUrl`] = fd.get(`${id}BaseUrl`);
