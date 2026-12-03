@@ -7,12 +7,15 @@ import { spawn } from "node:child_process";
 import { loadDotEnv, read, write, isAllowedKey, settings, DEFAULT_BOARDS } from "./lib/store.js";
 import { analyze } from "./lib/ats.js";
 import { findAiTells, findSkills, norm, AI_TELLS } from "./lib/text.js";
+import { parseConnections, referralCandidates, keepSourced, overview, buildContext, matchCompany, rankConnections, leadQuality, RELATIONSHIPS, LEAD_STATUSES } from "./lib/network.js";
 import { searchJobs, verifyPosting, pruneClosed, assess, SOURCE_INFO, AGENCY_DIRECTORY } from "./lib/jobs.js";
 import { experienceYears } from "./lib/fit.js";
 import { parseUpload, resumeToDocx, coverLetterToDocx, resumeToText } from "./lib/files.js";
-import { tasks, aiStatus, requireAi } from "./lib/ai.js";
+import { analyzeLayout, reconcileLayout, textLines } from "./lib/layout.js";
+import { buildEvidence, evidenceForPrompt, verifyEvaluation } from "./lib/evidence.js";
+import { tasks, aiStatus, requireAi, listLocalModels } from "./lib/ai.js";
 import { COMPAT, fieldsFor, providerList } from "./lib/providers.js";
-import { SEARCH_PROVIDERS } from "./lib/search.js";
+import { SEARCH_PROVIDERS, searchOrder, searchHealth, siteDomains } from "./lib/search.js";
 import { APP_DIR, IS_SEA, embedded } from "./lib/paths.js";
 import { PRESETS, suggestFromText, toFocus } from "./lib/focus.js";
 import { searchHidden, aiToJobs, HIDDEN_SOURCES } from "./lib/hidden.js";
@@ -24,7 +27,9 @@ const PORT = Number(process.env.PORT) || 5317;
 const HOST = process.env.HOST || "127.0.0.1";
 const MAX_BODY = 25 * 1024 * 1024;
 const COMPANY_TTL = 14 * 86400000;
-const SECRET_KEYS = ["anthropicApiKey", ...Object.keys(COMPAT).map((id) => fieldsFor(id).key), "adzunaAppKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey"];
+const SECRET_KEYS = ["anthropicApiKey", ...Object.keys(COMPAT).map((id) => fieldsFor(id).key), "adzunaAppKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey"];
+
+const VERSION = "1.3.0";
 
 // ---------- Seed data ----------
 
@@ -41,7 +46,7 @@ function seed() {
       activeFocusId: DEFAULT_FOCUS.id,
     });
   }
-  for (const [k, v] of [["resumes", { activeId: null, items: [] }], ["tracker", { items: [] }], ["saved-jobs", { items: [] }], ["documents", { items: [] }], ["companies", {}]]) {
+  for (const [k, v] of [["resumes", { activeId: null, items: [] }], ["tracker", { items: [] }], ["saved-jobs", { items: [] }], ["documents", { items: [] }], ["companies", {}], ["leads", { items: [], targets: [], dismissed: [], plan: null }], ["connections", { importedAt: null, items: [], ai: null }]]) {
     if (!read(k)) write(k, v);
   }
 }
@@ -70,7 +75,7 @@ function publicSettings() {
 function saveSettings(incoming = {}) {
   const saved = read("settings", {}) || {};
   const next = { ...saved };
-  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "adzunaAppId", "adzunaAppKey", "adzunaCountry", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks"];
+  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "adzunaAppId", "adzunaAppKey", "adzunaCountry", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "serperApiKey", "searchProviders", "disabledSources", "customSites", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks"];
   for (const k of allowed) {
     if (!(k in incoming)) continue;
     let v = incoming[k];
@@ -78,8 +83,11 @@ function saveSettings(incoming = {}) {
     if (SECRET_KEYS.includes(k) && typeof v === "string" && v.includes("••")) continue;
     if (k.endsWith("Boards")) v = (Array.isArray(v) ? v : String(v || "").split(/[\s,]+/)).map((x) => x.trim()).filter(Boolean);
     if (k === "useFallbacks") v = !!v;
+    // Lists: search provider order, switched-off job sources, and extra sites (one per line).
+    if (k === "searchProviders" || k === "disabledSources") v = (Array.isArray(v) ? v : String(v || "").split(/[\s,]+/)).map((x) => String(x).trim()).filter(Boolean);
+    if (k === "customSites") v = siteDomains(Array.isArray(v) ? v : String(v || "").split(/[\n,]+/));
     if (typeof v === "string") v = v.trim();
-    if (v === "" || v == null) delete next[k];
+    if (v === "" || v == null || (Array.isArray(v) && !v.length)) delete next[k];
     else next[k] = v;
   }
   write("settings", next);
@@ -107,7 +115,8 @@ function sourcesStatus() {
     lever: (s.leverBoards || []).length > 0,
     ashby: (s.ashbyBoards || []).length > 0,
   };
-  return SOURCE_INFO.map((x) => ({ ...x, active: active[x.id] ?? !x.keyed }));
+  const off = new Set(s.disabledSources || []);
+  return SOURCE_INFO.map((x) => ({ ...x, active: active[x.id] ?? !x.keyed, enabled: !off.has(x.id) }));
 }
 
 function send(res, status, body, headers = {}) {
@@ -203,7 +212,7 @@ export function enforceFormat(original, tailored) {
       report.warnings.push(`Section "${os.heading}" was missing from the tailored version; restored the original.`);
       return structuredClone(os);
     }
-    const s = { ...ts, heading: os.heading, kind: os.kind };
+    const s = { ...ts, heading: os.heading, kind: os.kind, ...(os.layout ? { layout: os.layout } : {}) };
     if (ts.heading !== os.heading) report.restored.push(`Heading "${ts.heading}" renamed back to "${os.heading}".`);
     const oi = os.items || [], ti = ts.items || [];
     if (oi.length === ti.length) {
@@ -256,6 +265,32 @@ function searchProfile() {
   };
 }
 
+// ---------- Networking inputs ----------
+
+function pastEmployers(resume) {
+  const out = [];
+  for (const s of resume?.structured?.sections || []) if (s.kind === "experience") for (const it of s.items || []) if (it.organization) out.push(it.organization);
+  return out;
+}
+
+function networkInputs(body = {}) {
+  const profile = read("profile", {}) || {};
+  const sp = searchProfile();
+  return {
+    profile,
+    focus: activeFocus(profile),
+    skills: sp.skills,
+    tracker: ((read("tracker", { items: [] }) || {}).items || []).filter((t) => !t.archived),
+    savedJobs: (read("saved-jobs", { items: [] }) || {}).items || [],
+    workingJob: body.job?.company ? body.job : null,
+    leadsStore: read("leads", { items: [] }) || { items: [] },
+    connections: (read("connections", { items: [] }) || {}).items || [],
+    pastEmployers: pastEmployers(activeResume()),
+    search: body.search || "",
+  };
+}
+const contextFrom = (n) => buildContext({ ...n, targets: n.leadsStore.targets || [] });
+
 // ---------- Routes ----------
 
 const routes = [];
@@ -277,9 +312,19 @@ route("GET", /^\/api\/status$/, () => {
     sources: sourcesStatus(),
     agencies: AGENCY_DIRECTORY,
     searchProviders: Object.entries(SEARCH_PROVIDERS).map(([id, p]) => ({ id, label: p.label, note: p.note, help: p.help || "", keyed: p.keyed, keyField: p.keyField || "" })),
+    searchOrder: searchOrder(s),
+    searchHealth: searchHealth(),
     aiTells: AI_TELLS,
-    version: "1.0.0",
+    version: VERSION,
+    build: typeof __BUILD__ !== "undefined" ? __BUILD__ : "from source",
   };
+});
+
+route("POST", /^\/api\/local\/models$/, async (req, m, body) => {
+  const s = settings();
+  // An unchanged (masked) key from the form means "use the saved one".
+  const key = typeof body.apiKey === "string" && !body.apiKey.includes("••") ? body.apiKey : s.localApiKey;
+  return listLocalModels(body.baseUrl || s.localBaseUrl, key);
 });
 
 route("GET", /^\/api\/sources$/, () => ({ sources: sourcesStatus() }));
@@ -303,6 +348,14 @@ route("PUT", /^\/api\/state\/([\w-]+)$/, (req, m, body) => {
 route("POST", /^\/api\/parse$/, async (req, m, body) => {
   if (!body.data) throw fail(400, "Send {name, mime, data} with the file as base64.");
   return parseUpload(body);
+});
+
+// Re-measure formatting and fix an already-structured resume to match it. No AI needed, so it also repairs older resumes.
+route("POST", /^\/api\/relayout$/, (req, m, body) => {
+  if (!body.structured?.sections) throw fail(400, "Send {structured, text, layout?}.");
+  const text = body.text || resumeToText(body.structured);
+  const layout = body.layout?.sections ? body.layout : analyzeLayout(textLines(text));
+  return { structured: reconcileLayout(body.structured, layout), layout, measured: !!body.layout?.sections };
 });
 
 route("POST", /^\/api\/ats$/, (req, m, body) => {
@@ -369,12 +422,12 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
   requireAi();
   const input = { ...body };
   if (!input.profile) input.profile = read("profile", {});
-  if (["evaluate", "tailor", "coverLetter", "interviewPrep"].includes(name) && !input.resume) {
+  if (["evaluate", "tailor", "coverLetter", "interviewPrep", "interestAngles"].includes(name) && !input.resume) {
     const r = activeResume();
     if (!r) throw fail(400, "Add a resume first (Resumes tab).", "NO_RESUME");
     input.resume = r;
   }
-  if (["evaluate", "tailor", "coverLetter", "interviewPrep", "referralPlan"].includes(name) && !input.job) throw fail(400, "Paste or pick a job first.", "NO_JOB");
+  if (["evaluate", "tailor", "coverLetter", "interviewPrep", "referralPlan", "interestAngles", "findReferrers", "referralMessages"].includes(name) && !input.job) throw fail(400, "Paste or pick a job first.", "NO_JOB");
 
   if (name === "companyResearch") {
     if (!input.company) throw fail(400, "Which company?");
@@ -387,6 +440,102 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
     write("companies", { ...(read("companies", {}) || {}), [ck]: entry });
     return { ...entry, cached: false, usage: r.usage };
   }
+  if (name === "companyBrief") {
+    if (!input.company) throw fail(400, "Which company?");
+    const cache = read("briefs", {}) || {};
+    const ck = key(input.company);
+    const hit = cache[ck];
+    if (hit && !input.refresh && Date.now() - new Date(hit.fetchedAt).getTime() < COMPANY_TTL) return { ...hit, cached: true };
+    const r = await fn(input);
+    const entry = { data: r.data, sources: r.sources, fetchedAt: new Date().toISOString(), model: r.model };
+    write("briefs", { ...cache, [ck]: entry });
+    return { ...entry, cached: false, usage: r.usage };
+  }
+  if (name === "evaluate") {
+    const text = input.resume?.text || (input.resume?.structured ? resumeToText(input.resume.structured) : "");
+    input.evidence = evidenceForPrompt(buildEvidence({ resumeText: text, job: input.job || {} }));
+    const result = await fn(input);
+    result.data = verifyEvaluation(result.data, text, buildEvidence({ resumeText: text, job: input.job || {} }));
+    return result;
+  }
+
+  if (name === "referralPlan") {
+    // Hand the planner the people the person already knows at this company.
+    const n = networkInputs({ job: typeof input.job === "object" ? input.job : null });
+    const ctx = contextFrom(n);
+    const co = typeof input.job === "object" ? matchCompany(input.job.company, ctx) : null;
+    if (co) {
+      const leads = (n.leadsStore.items || []).filter((l) => matchCompany(l.company, ctx)?.key === co.key && l.rating !== "not");
+      const conns = n.connections.filter((c) => matchCompany(c.company, ctx)?.key === co.key).slice(0, 15);
+      const known = [...leads.map((l) => `${l.name}, ${l.title || "?"} (${l.relationship || "lead"}; status: ${l.status})`), ...conns.map((c) => `${c.name}, ${c.position || "?"} (LinkedIn connection)`)];
+      if (known.length) input.options = { ...(input.options || {}), connections: `${input.options?.connections || ""}\n\nPeople they already know at ${co.name} (use these by name before suggesting strangers):\n- ${[...new Set(known)].join("\n- ")}`.trim() };
+    }
+  }
+
+  if (name === "findReferrers") {
+    if (!input.job?.company) throw fail(400, "Add the company first.", "NO_JOB");
+    const r = await fn(input);
+    const all = Array.isArray(r.data?.people) ? r.data.people : [];
+    const kept = keepSourced(all, r.sources || []);
+    r.data = { people: kept, notes: r.data?.notes || "", dropped: all.length - kept.length };
+    return r;
+  }
+
+  if (name === "referralMessages") {
+    const store = read("leads", { items: [] }) || { items: [] };
+    const chosen = (body.leadIds || []).slice(0, 12).map((id) => store.items.find((l) => l.id === id)).filter(Boolean);
+    if (!chosen.length) throw fail(400, "Pick at least one person first.", "NO_LEADS");
+    // First name, title and company only; no surnames, emails or profile links leave this computer.
+    const people = chosen.map((l) => ({ id: l.id, firstName: String(l.name).split(" ")[0], title: l.title, company: l.company, relationship: l.relationship, howKnow: l.howKnow, notes: (l.notes || "").slice(0, 300), status: l.status, history: (l.interactions || []).slice(0, 3).map((i) => `${i.at} ${i.type}`).join("; ") }));
+    const result = await fn({ profile: input.profile, job: input.job, people, resume: activeResume() });
+    const have = new Set(people.map((p) => p.id));
+    result.data.messages = (result.data.messages || []).filter((m) => have.has(m.id));
+    for (const m of result.data.messages) m.aiTells = findAiTells(m.text || "");
+    return result;
+  }
+
+  if (name === "rankConnections") {
+    const n = networkInputs(body);
+    if (!n.connections.length) throw fail(400, "Import your LinkedIn connections first.", "NO_CONNECTIONS");
+    const ctx = contextFrom(n);
+    const ranked = rankConnections(n.connections, ctx, { dismissed: n.leadsStore.dismissed || [], limit: 45 }).items;
+    if (!ranked.length) throw fail(400, "None of your connections match your target companies or field yet. Track some jobs or add target companies first.", "NO_MATCHES");
+    // Only first name, title and company leave this computer; no surnames, emails or profile links.
+    const result = await fn({
+      profile: input.profile,
+      candidates: ranked.map((c) => ({ id: c.id, firstName: c.firstName, company: c.company, position: c.position, connectedOn: c.connectedOn, signals: c.reasons.join("; ") })),
+      jobs: [...ctx.companies.values()].flatMap((c) => c.jobs.map((j) => ({ title: j.title, company: c.name, status: j.status }))).slice(0, 40),
+      targets: n.leadsStore.targets || [],
+    });
+    const ids = new Set(ranked.map((c) => c.id));
+    const byId = Object.fromEntries((result.data.ranked || []).filter((r) => ids.has(r.id)).map((r) => [r.id, { tier: r.tier, why: r.why, relatesTo: r.relatesTo, angle: r.angle }]));
+    const store = read("connections", { items: [] }) || { items: [] };
+    write("connections", { ...store, ai: { at: new Date().toISOString(), summary: result.data.summary, byId } });
+    return { data: { summary: result.data.summary, byId, count: Object.keys(byId).length }, usage: result.usage, model: result.model };
+  }
+
+  if (name === "leadPlan") {
+    const n = networkInputs(body);
+    const lead = (n.leadsStore.items || []).find((l) => l.id === body.leadId);
+    if (!lead) throw fail(404, "That lead no longer exists.");
+    const ctx = contextFrom(n);
+    const quality = leadQuality(lead, ctx);
+    const cached = (read("companies", {}) || {})[key(lead.company)]?.data;
+    const company = cached && !cached.raw ? [cached.oneLiner, cached.interviewProcess && `Interview process: ${cached.interviewProcess}`, cached.verdict && `Verdict: ${cached.verdict}`].filter(Boolean).join("\n") : null;
+    const result = await fn({ profile: input.profile, lead, quality, jobs: quality.jobs, company, resume: activeResume() });
+    result.leadId = lead.id;
+    result.aiTells = findAiTells(result.data.openingMessage?.text || "");
+    return result;
+  }
+
+  if (name === "networkPlan") {
+    const n = networkInputs(body);
+    const ov = overview(n);
+    const leads = (n.leadsStore.items || []).map((l) => ({ ...l, score: ov.quality[l.id]?.score ?? 0 })).sort((a, b) => b.score - a.score).slice(0, 30);
+    if (!leads.length && !ov.companies.length) throw fail(400, "Add a few leads or track a job first, so there's something to plan around.", "NOTHING_TO_PLAN");
+    return fn({ profile: input.profile, leads, companies: ov.companies.slice(0, 20), untapped: ov.suggestions.filter((c) => !c.isLead && c.tier === "strong").slice(0, 10) });
+  }
+
   if (name === "webJobSearch") {
     const focus = activeFocus(input.profile);
     input.queries = input.queries?.length ? input.queries : focus.roles?.slice(0, 3) || ["motion designer"];
@@ -412,6 +561,29 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
     result.aiTells = findAiTells(text || "");
   }
   return result;
+});
+
+// ---------- Networking ----------
+
+route("POST", /^\/api\/network\/import$/, (req, m, body) => {
+  if (!body.csv || typeof body.csv !== "string") throw fail(400, "Send {csv} with the contents of LinkedIn's Connections.csv.");
+  const { items, skipped } = parseConnections(body.csv);
+  if (!items.length) throw fail(400, "No connections found in that file.");
+  write("connections", { importedAt: new Date().toISOString(), items, ai: null });
+  return { count: items.length, skipped };
+});
+
+route("POST", /^\/api\/network\/referral-candidates$/, (req, m, body) => {
+  const company = String(body.job?.company || "").trim();
+  if (!company) throw fail(400, "Add the company first (pick a job, or type the company name).", "NO_JOB");
+  const n = networkInputs({ job: { ...body.job, company } });
+  const ctx = contextFrom(n);
+  return referralCandidates({ company, ctx, connections: n.connections, leads: n.leadsStore.items || [], dismissed: n.leadsStore.dismissed || [], focus: n.focus });
+});
+
+route("POST", /^\/api\/network\/overview$/, (req, m, body) => {
+  const store = read("connections", { items: [] }) || { items: [] };
+  return { ...overview(networkInputs(body)), importedAt: store.importedAt || null, ai: store.ai || null, relationships: RELATIONSHIPS, statuses: LEAD_STATUSES };
 });
 
 route("POST", /^\/api\/jobs\/search$/, async (req, m, body) => {
@@ -552,7 +724,9 @@ function openBrowser(url) {
   if (process.env.OPEN_BROWSER !== "1" && !(IS_SEA && process.env.NO_OPEN !== "1")) return; // the .exe opens your browser itself
   const [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
   try {
-    spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    const child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
+    child.on("error", () => {}); // no browser launcher available: the address is printed above
+    child.unref();
   } catch {
     // Opening the browser is a convenience; the URL is printed either way.
   }

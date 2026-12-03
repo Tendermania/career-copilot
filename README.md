@@ -8,10 +8,11 @@ browser UI. Built for motion designers first, and works for any field.
 - **ATS check**: parsing risks (tables, images, columns, text boxes), headings, contact and
   portfolio links, keyword match against a job, years of experience, writing quality, and
   generic or AI-sounding phrases. Instant, no AI needed.
-- **Evaluate & tailor**: an honest fit evaluation, then a tailored resume that keeps your
-  format. Titles, companies, dates and section order are locked to your original. You
+- **Evaluate & tailor**: an honest fit evaluation that is checked against your resume text
+  (it can't say you lack something your resume states; see "How evaluation is checked"),
+  then a tailored resume that keeps your format. Titles, companies, dates and section order are locked to your original. You
   accept or reject every change.
-- **Jobs**: currently open postings from Remotive, Himalayas, Jobicy, RemoteOK, The Muse,
+- **Jobs**: currently open postings from Remotive, Himalayas, Jobicy, RemoteOK,
   Arbeitnow and company boards (Greenhouse, Lever, Ashby). Optional keyed sources: Adzuna,
   JSearch (LinkedIn/Indeed/Glassdoor via Google for Jobs) and USAJOBS. An optional AI web search
   covers studio sites and niche boards (Motionographer, School of Motion, ProductionHUB…).
@@ -28,14 +29,32 @@ browser UI. Built for motion designers first, and works for any field.
   for obscure postings (forums, social posts, studio "freelancers wanted" pages, niche newsletters).
 - **Company check**: ratings with links, contractor experience, pay, interview process,
   news and red flags (cached for 14 days).
-- **Networking**: referral plan (who to reach, LinkedIn and Google X-ray searches,
-  communities, timeline) and outreach drafts with character counters.
+- **Networking & leads**: a lead tracker with a quality score, your own Good / Maybe / Not a
+  fit rating, status, contact log and next-action reminders. Import your LinkedIn
+  connections to find people at the companies you're pursuing. A company map shows your
+  jobs, leads and unused connections side by side with a suggested next move. AI can assess
+  a lead and plan the approach, re-rank your connections, and build a plan across all your
+  leads. **Get a referral** takes one job and finds who could refer you: your LinkedIn
+  connections and leads at that company, people in your field elsewhere who may know someone
+  there, and (with Claude) people in your field who work there, found on public pages. Tick
+  the ones you want and it drafts every message at once, each different and in your voice. You
+  copy and send each yourself, press "I sent this", and a follow-up reminder is set. It never
+  logs in to LinkedIn or sends anything for you. Plus the per-job referral plan and outreach
+  drafts with character counters.
 - **Cover letters and interview prep**, written from your profile and voice samples.
-- **Tracker**: saved → applied → interviewing → offer, with follow-up reminders.
+- **Tracker**: every job you applied to, saved → applied → interviewing → offer, with
+  follow-up reminders, how many you've sent and heard back from, and your leads at each
+  company. "I applied" on any job card records it in one click.
 
 Every AI output is editable, and nothing is ever sent for you. The AI has honesty rules: it
 won't invent experience. Where a number would help, it leaves a placeholder like
 `[# videos/month]` for you to fill in.
+
+## Interests, voice and the Library
+
+- **Interests & Voice** (sidebar): add what you're into, paste your own posts and writing, and let Claude analyze how you write and what you value. The resulting voice guide is editable and is used in every draft. Pick a job and "Find angles" turns your interests into honest resume lines, cover-letter hooks, talking points and unconventional ways to apply. The cover letter page has a "Creative pitch" format and can weave selected interests in.
+- **Cover letter revisions**: on the Cover Letters page, tell Claude exactly what to change (quick critique chips plus your own words) and give it true details to work in. It keeps everything you did not criticize, lists what changed, asks questions that would make the letter more personal (your answers feed the next revision), and keeps every earlier version for undo or restore.
+- **Library** (sidebar): evaluations, tailored resumes, cover letters, interview prep, networking plans, outreach, company checks and interest angles are saved automatically to `data/documents.json`. Search, reopen, download or delete one or many. Nothing is removed unless you delete it.
 
 ## Single-file Windows app
 Run `scripts/build-exe.sh` to build `dist/CareerCopilot.exe`: one file with the app, its pages and every
@@ -69,6 +88,15 @@ Designer, Animator, 2D/3D Motion Designer, Video Editor; After Effects, Cinema 4
 Lottie, Illustrator, Photoshop, Premiere Pro). Edit it or add more focuses for other fields,
 then switch focus from the top bar.
 
+## One-file Windows app
+
+`scripts/build-exe.sh` builds `dist/CareerCopilot.exe`: a single file with the app, its UI and
+its own Node runtime inside. Double-click it and the browser opens. Your data is saved in a
+`data` folder next to the .exe, so keep the .exe in its own folder (for example on your
+Desktop in a folder called Career Copilot). The older `scripts/package-windows.sh` builds a
+zip with a folder instead. Windows will say "Windows protected your PC" the first time
+because the file isn't signed: click More info, then Run anyway.
+
 ## Keys
 
 Without any keys you get the ATS checker, all free job sources, saved jobs and the tracker.
@@ -78,7 +106,8 @@ Add keys in **Settings** (or in a `.env` file, see below).
 | --- | --- | --- |
 | Anthropic API key (Claude) | Evaluation, tailoring, resume structuring, cover letters, outreach, referral plans, interview prep, company research, AI web job search | [console.anthropic.com](https://console.anthropic.com/settings/keys) → API keys (add billing credit) |
 | DeepSeek API key (alternative to Claude) | The same AI features, including company research and AI web job search, which use the web search below | [platform.deepseek.com](https://platform.deepseek.com/api_keys) → API keys (top up your balance) |
-| Brave Search or Tavily key (optional) | Steadier web search for DeepSeek and other non-Claude AIs. Without one, the app uses DuckDuckGo (no key, best effort) | [brave.com/search/api](https://brave.com/search/api/) or [tavily.com](https://tavily.com) |
+| Local AI (no key) | The same AI features, including company research and AI web job search, which use the web search below. Runs on your own computer, free, and nothing you write leaves it | Install [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai), download a model, turn on its local server, then pick **Local AI** in Settings |
+| Search keys: Brave, Tavily, Serper (optional, any number) | Steadier web search for non-Claude AIs. Add several: the app tries them in the order you set and switches to the next one when one is out of requests, rate limited or blocked. Without any, it uses DuckDuckGo (no key, often blocked). Check each provider's current pricing before signing up | [brave.com/search/api](https://brave.com/search/api/), [tavily.com](https://tavily.com), [serper.dev](https://serper.dev) |
 | Adzuna app ID + key | Adzuna (large job aggregator) | [developer.adzuna.com](https://developer.adzuna.com/) → register → create an app |
 | RapidAPI key | JSearch: LinkedIn, Indeed, Glassdoor, ZipRecruiter via Google for Jobs | [rapidapi.com](https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch) → subscribe to JSearch (free plan) → copy `X-RapidAPI-Key` |
 | USAJOBS key + email | US federal jobs | [developer.usajobs.gov](https://developer.usajobs.gov/apirequest/) → request an API key (use the same email in Settings) |
@@ -106,6 +135,16 @@ for DeepSeek and other AIs) and your AI reads the results. The DeepSeek model de
 renames its models, change the name in Settings. Per DeepSeek's privacy policy, what you send
 (resume, job text) is processed and stored on servers in China.
 
+**Local AI.** Programs like Ollama and LM Studio run a model on your computer and offer a small
+local server that speaks the same "OpenAI-compatible" protocol many cloud AIs use. So it is
+still an API, just one running on your machine, with no key and no per-use cost. In Settings
+choose **Local AI**, press Ollama (`http://localhost:11434/v1`) or LM Studio
+(`http://localhost:1234/v1`), then **Test connection & find models** and save. Use a 7B+
+model. With Ollama the app uses Ollama's own API, which forces the model to follow the exact
+answer format and lets the app set a context window big enough for a resume; with LM Studio and
+others, raise the model's context length to 16k or more yourself. Small local models are slower and less careful than Claude, and company check and the
+AI web job search use the app's own search step (see below), then your local model reads the results.
+
 **Model.** The default Claude model is `claude-opus-5-5`. You can switch to a cheaper, faster model
 (for example `claude-sonnet-5-5`) in Settings.
 
@@ -118,10 +157,56 @@ doesn't support them.
 Add studios you'd like to work at; the board name is the last part of their careers URL
 (for example `boards.greenhouse.io/figma` → `figma`).
 
+## Networking
+
+**Importing LinkedIn connections.** On LinkedIn go to Me → Settings & Privacy → Data privacy →
+Get a copy of your data, tick **Connections** and request the archive. LinkedIn emails a link,
+usually within 10 minutes. Unzip it and choose `Connections.csv` in Networking → LinkedIn
+connections. Career Copilot never logs in to LinkedIn or scrapes it; that breaks LinkedIn's
+terms and gets accounts restricted. The export only has each person's name, company, title
+and the date you connected, so that is what the matching uses.
+
+**How connections are ranked** (no AI needed): they work at a company where you applied,
+saved a job, or that is on your target list; their title is in your field (from your active
+focus and your resume's skills); they look like a hiring manager or a recruiter; they work at
+one of your past employers. The optional AI second opinion sends only first name, title and
+company.
+
+**Lead quality (0–100)** adds up relationship warmth, whether they're at a company you're
+pursuing, how much say they have in hiring, and whether the conversation is moving. Your
+rating adjusts it, and "Not a fit" caps it. The reasons are shown on every lead.
+
+## Job sources, search pages and links
+
+- **Job sources:** Settings → Job sources lists every source with a tick box. Untick one and it is left out of
+  every search. Sources that need a key say "needs setup" until you add it.
+- **Extra sites to search:** add job boards, studio or agency pages (one per line). The AI web search and the AI
+  web hunt search those first, using your queries.
+- **Search keys and failover:** Settings → Web search lists Brave, Tavily, Serper and DuckDuckGo. Tick the ones you
+  use and order them with the arrows. If one hits a rate or monthly limit, rejects its key or gets blocked, the
+  app moves to the next and skips the paused one for a while (shown as "paused" in Settings).
+- **Resume links:** the ATS check reads the address behind a clickable "LinkedIn" or "Portfolio" in a PDF or DOCX.
+  Upload the original file (not just pasted text) so the links can be read; a hyperlink counts as found, with a
+  tip to print the address as text too.
+
+## How evaluation is checked
+
+The AI is never the only judge of what your resume contains. `lib/evidence.js` searches the resume text itself:
+
+1. Before the AI sees anything, every skill the posting asks for is searched for in the resume: the exact
+   words, a tool that means it (Premiere Pro means video editing), or the same words in another form or order
+   ("social media marketer" for "social media marketing"). The result goes to the AI as ground truth, and the
+   AI also gets the full original resume text.
+2. After the AI answers, any "gap" the resume actually covers is removed or downgraded, the quoted line is
+   shown, and the fit score is adjusted, so a false "no qualifications" can't stand.
+
+The ATS check uses the same matching, and its keyword card says whether each term was found, how often the
+posting uses it, and which line of your resume matched.
+
 ## Privacy
 
 - Everything you enter is saved as JSON in the `data/` folder: profile, resumes, letters,
-  tracker, settings and API keys. `data/` and `.env` are in `.gitignore`.
+  tracker, leads, imported LinkedIn connections, settings and API keys. `data/` and `.env` are in `.gitignore`.
 - **This repository is public. Never commit a resume, `data/`, `.env` or any key.** Check
   `git status` before you commit.
 - The server only listens on `127.0.0.1`, so other devices on your network can't reach it.
@@ -163,15 +248,20 @@ server.js        local HTTP server + JSON API (no framework)
 lib/store.js     JSON file store in data/, settings, .env loader
 lib/files.js     PDF/DOCX/TXT parsing, DOCX export
 lib/ats.js       deterministic ATS analyzer
-lib/text.js      skill vocabulary, keyword matching, AI-tell detector
+lib/text.js      skill vocabulary, keyword and evidence matching, AI-tell detector
 lib/jobs.js      job board adapters, type classification, flags, fit, verify
-lib/ai.js        AI tasks: Claude (structured outputs, web search) or DeepSeek (JSON mode)
+lib/ai.js        AI tasks: Claude (structured outputs, web search) or any OpenAI-compatible AI, cloud or local (Ollama, LM Studio…)
+lib/providers.js the one list of AI providers and their settings keys
+lib/network.js   LinkedIn CSV import, connection ranking, lead quality, company map, referral finder
 public/          the UI (index.html, styles.css, app.js); no build step
+test/            `npm test` (node:test) for matching, evaluation audit and networking logic
 ```
 
 API (all JSON, localhost only): `GET /api/status`, `GET /api/sources`,
 `GET|PUT /api/state/:key`, `POST /api/parse`, `POST /api/ats`, `POST /api/ai/:task`,
-`POST /api/jobs/search`, `POST /api/jobs/verify`, `POST /api/export/docx`.
+`POST /api/jobs/search`, `POST /api/jobs/verify`, `POST /api/export/docx`,
+`POST /api/network/import`, `POST /api/network/overview`, `POST /api/network/referral-candidates`,
+`POST /api/local/models`.
 
 ## Jobs: open postings, pay and fit
 
