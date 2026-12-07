@@ -3350,9 +3350,55 @@ function bindAutofill(dlg, f) {
   $("#afUrl", dlg).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fetchUrl(); } });
 }
 
+// Find real people in a job's hiring chain with Prospeo. Planning is free; searches and email reveals use Prospeo credits.
+function findContactDialog(job, onAdd) {
+  const d = dialog(`<div class="dlg-body"><h2>Find a contact at ${esc(job.company)}</h2>
+    <p class="small muted" style="margin-top:0">Who to reach for <b>${esc(job.title || "this role")}</b>, from the closest to the job upward. Searching and revealing emails use your own Prospeo credits; nothing is spent until you press a button.</p>
+    <div id="fcBody"><div class="loading"><div class="spinner"></div>Working out who to look for…</div></div></div>
+    <div class="dlg-foot"><span class="grow"></span><button type="button" class="btn" data-close>Close</button></div>`);
+  const body = $("#fcBody", d);
+  const results = {};
+  const personHTML = (p, i, tier) => `<li class="fc-person" data-p="${tier}:${i}"><div class="grow"><b>${esc(p.name || "Name hidden")}</b>${p.linkedin ? ` <a class="small" href="${esc(p.linkedin)}" target="_blank" rel="noopener">LinkedIn ↗</a>` : ""}<div class="small muted">${esc(p.title)}${p.location ? ` · ${esc(p.location)}` : ""}</div><div class="small fc-email"></div></div>
+    <div class="row" style="gap:6px;flex-wrap:nowrap"><button type="button" class="btn small" data-act="email">Reveal email</button><button type="button" class="btn small" data-act="add">Add to contacts</button><button type="button" class="btn small ghost" data-act="lead">Save as lead</button></div></li>`;
+  api("POST", "/api/contacts/plan", { job }).then((plan) => {
+    body.innerHTML = `${plan.hasKey ? "" : `<div class="notice warn"><div class="grow">Add your Prospeo API key in <a href="#/settings">Settings</a> to search.</div></div>`}
+      <div class="small muted" style="margin:6px 0 10px">${plan.via === "ai" ? "Titles chosen by AI for this role and company." : "Standard titles for this kind of role (turn on an AI key for titles tailored to the company)."}</div>
+      ${plan.tiers.map((t, ti) => `<div class="fc-tier"><div class="row" style="flex-wrap:nowrap"><div class="grow"><b>${esc(t.label)}</b><div class="small muted">${esc(t.why)}</div><div class="small faint">${esc(t.titles.join(" · "))}</div></div><button type="button" class="btn small primary" data-search="${ti}" ${plan.hasKey ? "" : "disabled"}>Search</button></div><ul class="list fc-list" data-list="${ti}"></ul></div>`).join("")}`;
+    body.addEventListener("click", async (e) => {
+      const sb = e.target.closest("[data-search]");
+      if (sb) {
+        const ti = +sb.dataset.search, list = $(`[data-list="${ti}"]`, body);
+        sb.disabled = true; list.innerHTML = `<li class="small muted">Searching…</li>`;
+        try {
+          const r = await api("POST", "/api/contacts/search", { company: job.company, titles: plan.tiers[ti].titles });
+          results[ti] = r.people;
+          list.innerHTML = r.people.length ? r.people.map((p, i) => personHTML(p, i, ti)).join("") : `<li class="small muted">No one found for those titles. Try another group.</li>`;
+        } catch (err) { list.innerHTML = `<li class="small" style="color:var(--bad)">${esc(err.message)}</li>`; }
+        sb.disabled = false; sb.textContent = "Search again";
+        return;
+      }
+      const ab = e.target.closest("[data-act]");
+      if (!ab) return;
+      const li = ab.closest("[data-p]"), [ti, i] = li.dataset.p.split(":"), p = results[ti][+i];
+      const line = () => [p.name, p.title, p.linkedin, p.email].filter(Boolean).join(" · ");
+      if (ab.dataset.act === "add") { onAdd(line()); ab.textContent = "Added"; ab.disabled = true; }
+      if (ab.dataset.act === "lead") editLead(null, { name: p.name, title: p.title, company: job.company, url: p.linkedin, email: p.email || "", source: "prospeo", relationship: "Cold (no link yet)" });
+      if (ab.dataset.act === "email") {
+        ab.disabled = true; ab.textContent = "Looking…";
+        try {
+          const r = await api("POST", "/api/contacts/email", { personId: p.id });
+          p.email = r.email;
+          $(".fc-email", li).innerHTML = r.email ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a> <span class="badge good">${esc(r.status)}</span>` : `<span class="muted">No verified email found.</span>`;
+          ab.hidden = true;
+        } catch (err) { $(".fc-email", li).innerHTML = `<span style="color:var(--bad)">${esc(err.message)}</span>`; ab.disabled = false; ab.textContent = "Reveal email"; }
+      }
+    });
+  }).catch((err) => { body.innerHTML = errorHTML(err); });
+}
+
 function editApplication(t = null) {
   const isNew = !t;
-  t = t ? clone(t) : { id: uid(), company: "", role: "", url: "", location: "", type: "", salary: "", status: "saved", savedAt: today(), appliedAt: "", followUpAt: "", contacts: "", notes: "", resumeId: "", coverId: "", description: "", history: [] };
+  t = t ? clone(t) : { id: uid(), company: "", role: "", url: "", location: "", type: "", salary: "", status: "applied", savedAt: today(), appliedAt: today(), followUpAt: dayAfter(today(), followUpDays()), source: "", contacts: "", notes: "", resumeId: "", coverId: "", description: "", history: [] };
   const covers = S.documents.items.filter((d) => d.type === "cover");
   const d = dialog(`<form method="dialog"><div class="dlg-body"><h2>${isNew ? "Add application" : esc(`${t.role} · ${t.company}`)}</h2>
     <div class="autofill" id="autofill">
@@ -3376,7 +3422,7 @@ function editApplication(t = null) {
       <div class="field"><label>Resume used</label><select name="resumeId"><option value="">—</option>${S.resumes.items.map((r) => `<option value="${esc(r.id)}" ${t.resumeId === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></div>
       <div class="field"><label>Cover letter used</label><select name="coverId"><option value="">—</option>${covers.map((c) => `<option value="${esc(c.id)}" ${t.coverId === c.id ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select></div>
     </div>
-    <div class="field"><label>Contacts <span class="hint">recruiter, referrer, hiring manager</span></label><textarea name="contacts" style="min-height:60px">${esc(t.contacts)}</textarea></div>
+    <div class="field"><label>Contacts <span class="hint">recruiter, referrer, hiring manager</span> <button type="button" class="btn small" id="findContact" style="margin-left:8px"><span class="ai-dot"></span>Find a contact</button></label><textarea name="contacts" style="min-height:60px">${esc(t.contacts)}</textarea></div>
     <div class="field"><label>Notes</label><textarea name="notes">${esc(t.notes)}</textarea></div>
     ${peopleAtHTML(t.company)}
     <details><summary class="small" style="cursor:pointer">Job description</summary><textarea name="description" class="tall" style="margin-top:6px">${esc(t.description)}</textarea></details>
@@ -3385,6 +3431,10 @@ function editApplication(t = null) {
     onOpen: (dlg) => {
       const f = $("form", dlg);
       bindAutofill(dlg, f);
+      $("#findContact", dlg).addEventListener("click", () => {
+        if (!f.company.value.trim()) return toast("Enter the company first.", "bad");
+        findContactDialog({ company: f.company.value.trim(), title: f.role.value.trim(), description: f.description.value, url: f.url.value }, (line) => { f.contacts.value = `${f.contacts.value.trim() ? `${f.contacts.value.trim()}\n` : ""}${line}`; toast("Added to Contacts. Press Save to keep it."); });
+      });
       $("[data-plus]", dlg).addEventListener("click", () => (f.followUpAt.value = dayAfter(f.appliedAt.value || today(), followUpDays())));
       f.status.addEventListener("change", () => {
         if (f.status.value === "applied" && !f.appliedAt.value) f.appliedAt.value = today();
@@ -3756,7 +3806,7 @@ function localAiHTML(pv, s, keyField) {
 }
 
 view("settings", "Settings", async (main) => {
-  main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}<div class="loading"><div class="spinner"></div>Loading…</div>`;
+  main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in the data folder (settings.json) and are never shown back in full.</span>`)}<div class="loading"><div class="spinner"></div>Loading…</div>`;
   let s;
   try { s = await api("GET", "/api/state/settings"); await refreshStatus().catch(() => {}); } catch (e) { main.innerHTML = errorHTML(e); return; }
   const MULTI = ["rapidApiKey", "braveApiKey", "tavilyApiKey", "serperApiKey", "joobleApiKey", "findworkApiKey"];
@@ -3810,6 +3860,9 @@ view("settings", "Settings", async (main) => {
         ${keyField("usajobsKey", "USAJOBS key", "", "https://developer.usajobs.gov/apirequest/")}
         <div class="field"><label>USAJOBS email</label><input type="email" name="usajobsEmail" value="${esc(s.usajobsEmail)}"></div>
       </div></div>
+    <div class="card"><h2>Contact finder <span class="hint">optional</span></h2>
+      <p class="small muted" style="margin-top:0">Finds real people in a job's hiring chain (hiring manager, department head, recruiter) from the application form's “Find a contact” button. Uses <a href="https://prospeo.io" target="_blank" rel="noopener">Prospeo</a> credits on your own account.</p>
+      <div class="grid cols-3">${keyField("prospeoApiKey", "Prospeo API key", "Get it from your Prospeo dashboard.", "https://prospeo.io")}</div></div>
     ${usageCardHTML()}
     <div class="card"><h2>Company career boards</h2><p class="small muted">Board names from the company's careers URL, e.g. boards.greenhouse.io/<b>figma</b>, jobs.lever.co/<b>name</b>, jobs.ashbyhq.com/<b>name</b>. Add studios you'd love to work at.</p>
       <div class="grid cols-3">${[["greenhouseBoards", "Greenhouse"], ["leverBoards", "Lever"], ["ashbyBoards", "Ashby"]].map(([k, l]) => `<div class="field"><label>${l}</label><textarea name="${k}" style="min-height:140px">${esc((s[k] || []).join("\n"))}</textarea></div>`).join("")}</div>
@@ -3825,7 +3878,41 @@ view("settings", "Settings", async (main) => {
   </form>
 
   <div class="card" style="margin-top:14px"><h2>Appearance</h2><div class="seg" role="radiogroup">${["system", "light", "dark"].map((t) => `<label><input type="radio" name="theme" value="${t}" ${theme === t ? "checked" : ""}>${t[0].toUpperCase() + t.slice(1)}</label>`).join("")}</div></div>
+  <div class="card" style="margin-top:14px" id="dataCard"><h2>Data folder</h2><div id="dataBody"><div class="muted small">Loading…</div></div></div>
   <div class="card" style="margin-top:14px"><h2>Privacy</h2><p class="small">Your profile, resumes, letters, tracker, leads, imported LinkedIn connections and keys are saved as JSON files in the <code class="mono">data/</code> folder of this app, which git ignores. The server only listens on this computer. Text is sent to Anthropic only when you press an AI button, and job searches call the job boards directly.</p></div>`;
+  const drawData = async () => {
+    const box = $("#dataBody");
+    if (!box) return;
+    let loc;
+    try { loc = await api("GET", "/api/data-location"); } catch (e) { box.innerHTML = errorHTML(e); return; }
+    box.innerHTML = `<p class="small" style="margin-top:0">Everything you enter (profile, resumes, tracker, letters, keys) is saved in this folder:</p>
+      <div class="out-block mono small" style="margin-bottom:12px">${esc(loc.dir)}</div>
+      ${loc.pinnedByEnv ? `<p class="small muted">This location is fixed by the CC_DATA_DIR setting, so it can't be changed here.</p>` : `
+      <div class="field"><label>Move it to <span class="hint">full path of an empty folder, e.g. D:\\CareerCopilotData. Your files are copied, checked, then removed from the old place.</span></label>
+        <div class="row" style="flex-wrap:nowrap"><input type="text" id="dataNew" placeholder="D:\\CareerCopilotData"><button type="button" class="btn primary" id="dataMove">Move</button></div></div>
+      ${loc.isDefault ? "" : `<button type="button" class="btn small ghost" id="dataReset">Move back next to the app</button>`}
+      <div class="small muted" id="dataMsg" style="margin-top:8px"></div>`}`;
+    const msg = $("#dataMsg");
+    const go = async (mode) => {
+      const dir = $("#dataNew").value.trim();
+      if (!dir) return (msg.textContent = "Enter the folder's full path first.");
+      msg.style.color = ""; msg.textContent = "Working…";
+      try {
+        const r = await api("POST", "/api/data-location", { dir, mode });
+        toast(mode === "use" ? "Now using the data in that folder" : `Moved ${r.moved} file${r.moved === 1 ? "" : "s"}`);
+        drawData();
+      } catch (err) {
+        if (err.code === "DIR_HAS_DATA" && confirm(`${err.message}\n\nPress OK to use the data already in that folder (your current data stays where it is).`)) return go("use");
+        msg.textContent = err.message; msg.style.color = "var(--bad)";
+      }
+    };
+    $("#dataMove")?.addEventListener("click", () => go("move"));
+    $("#dataReset")?.addEventListener("click", async () => {
+      if (!confirm("Move your data back to the folder next to the app?")) return;
+      try { await api("POST", "/api/data-location", { reset: true }); toast("Data moved back"); drawData(); } catch (err) { msg.textContent = err.message; msg.style.color = "var(--bad)"; }
+    });
+  };
+  drawData();
   const form = $("#setForm");
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -3834,7 +3921,7 @@ view("settings", "Settings", async (main) => {
     const compat = (S.status.providers || []).filter((pv) => pv.id !== "claude");
     for (const pv of compat) { const m = fd.get(`${pv.id}Model`); if (m !== null) body[`${pv.id}Model`] = m; }
     for (const id of ["custom", "local"]) if (fd.get(`${id}BaseUrl`) !== null) body[`${id}BaseUrl`] = fd.get(`${id}BaseUrl`);
-    for (const k of ["anthropicApiKey", ...compat.map((pv) => `${pv.id}ApiKey`), "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey"]) if (fd.get(k)) body[k] = fd.get(k);
+    for (const k of ["anthropicApiKey", ...compat.map((pv) => `${pv.id}ApiKey`), "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey", "prospeoApiKey"]) if (fd.get(k)) body[k] = fd.get(k);
     try {
       await api("PUT", "/api/state/settings", body);
       await refreshStatus();

@@ -3,3 +3,4 @@ data/
 .env
 *.tmp
 dist/
+data-location.json
