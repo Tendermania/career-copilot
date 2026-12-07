@@ -744,7 +744,7 @@ route("POST", /^\/api\/jobs\/from-url$/, async (req, m, body) => {
       company: String(org), role: String(j.title), location: loc,
       workplace: /TELECOMMUTE/i.test(j.jobLocationType || "") ? "Remote" : "Unspecified",
       type: /full/.test(type) ? "Full-time" : /part/.test(type) ? "Part-time" : /contract/.test(type) ? "Contract" : /intern/.test(type) ? "Internship" : /temp/.test(type) ? "Temporary" : "Unspecified",
-      salary: sal ? [sal.minValue, sal.maxValue].filter(Boolean).join(" – ") || String(sal.value || "") : "", status: "saved", appliedAt: "",
+      salary: sal ? [sal.minValue, sal.maxValue].filter(Boolean).join(" – ") || String(sal.value || "") : "", status: "applied", appliedAt: "",
       source: new URL(page.url).hostname.replace(/^www\./, ""), notes: "",
     }, url: page.url, via: "page", description: j.description ? stripHtml(String(j.description)).slice(0, 12000) : "" };
   }

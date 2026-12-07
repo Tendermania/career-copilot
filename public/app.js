@@ -1817,10 +1817,10 @@ const coKey = (v) => norm2(v).replace(/\b(incorporated|inc|llc|ltd|limited|corp|
 const sameCompany = (a, b) => { const x = coKey(a), y = coKey(b); return !!x && !!y && (x === y || x.startsWith(`${y} `) || y.startsWith(`${x} `)); };
 const leadsAt = (company) => S.leads.items.filter((l) => l.rating !== "not" && sameCompany(l.company, company));
 
-function trackJob(j, status = "saved", extra = {}) {
+function trackJob(j, status = "applied", extra = {}) {
   let t = trackedFor(j);
   if (!t) {
-    t = { id: uid(), jobId: j.id, company: j.company, role: j.title, url: j.applyUrl || j.url, location: j.location, type: j.type, salary: typeof payLine === "function" ? payLine(j) : j.salary, description: j.description, status: "saved", savedAt: today(), appliedAt: "", followUpAt: "", contacts: "", notes: "", resumeId: "", coverId: "", source: j.source || "", history: [{ status: "saved", at: new Date().toISOString() }], ...extra };
+    t = { id: uid(), jobId: j.id, company: j.company, role: j.title, url: j.applyUrl || j.url, location: j.location, type: j.type, salary: typeof payLine === "function" ? payLine(j) : j.salary, description: j.description, status, savedAt: today(), appliedAt: status === "applied" ? today() : "", followUpAt: status === "applied" ? dayAfter(today(), followUpDays()) : "", contacts: "", notes: "", resumeId: "", coverId: "", source: j.source || "", history: [{ status, at: new Date().toISOString() }], ...extra };
     S.tracker.items.unshift(t);
   }
   // Marking applied moves a saved entry forward; it never moves an interview back.
@@ -3313,10 +3313,10 @@ function bindAutofill(dlg, f) {
   const say = (text, kind = "") => { msg.hidden = !text; msg.className = `autofill-msg small ${kind}`; msg.textContent = text; };
   const apply = (d, extra = {}) => {
     const put = (name, v) => { const el = f.elements[name]; if (el && v && v !== "Unspecified") { el.value = v; return true; } return false; };
-    const got = [put("company", d.company) && "company", put("role", d.role) && "role", put("type", d.type) && "type", put("salary", d.salary), put("source", d.source) && "where from", put("status", d.status) && "status", put("appliedAt", /^\d{4}-\d{2}-\d{2}$/.test(d.appliedAt || "") && d.appliedAt <= today() ? d.appliedAt : ""), put("url", extra.url) && "link", put("description", extra.description)].filter(Boolean).length;
+    const got = [put("company", d.company) && "company", put("role", d.role) && "role", put("type", d.type) && "type", put("salary", d.salary), put("source", d.source) && "where from", (["interviewing", "offer", "rejected", "ghosted"].includes(d.status) ? put("status", d.status) && "status" : false), put("appliedAt", /^\d{4}-\d{2}-\d{2}$/.test(d.appliedAt || "") && d.appliedAt <= today() ? d.appliedAt : ""), put("url", extra.url) && "link", put("description", extra.description)].filter(Boolean).length;
     const loc = [d.location, d.workplace && d.workplace !== "Unspecified" && !new RegExp(d.workplace, "i").test(d.location || "") ? d.workplace : ""].filter(Boolean).join(" · ");
     if (loc && f.elements.notes && !f.elements.notes.value.includes(loc)) f.elements.notes.value = `${loc}${d.notes ? ` · ${d.notes}` : ""}${f.elements.notes.value ? `\n${f.elements.notes.value}` : ""}`;
-    if (d.status === "applied") f.status.dispatchEvent(new Event("change"));
+    f.status.dispatchEvent(new Event("change"));
     say(`Filled in ${got || "what I could"}. Check it over, then press Save.`, "ok");
   };
   const fromImage = async (file) => {
