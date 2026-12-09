@@ -791,7 +791,7 @@ const followUpDays = () => Math.min(60, Math.max(1, Number(S.status?.followUpDay
 const dayAfter = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
 // A reminder that was cleared stays cleared for good.
 function isFollowUpDue(t) {
-  return !t.archived && !t.followUpDone && t.followUpAt && t.followUpAt <= today() && ["saved", "applied", "interviewing"].includes(t.status);
+  return S.status?.followUpReminders !== false && !t.archived && !t.followUpDone && t.followUpAt && t.followUpAt <= today() && ["saved", "applied", "interviewing"].includes(t.status);
 }
 
 view("dashboard", "Dashboard", (main) => {
@@ -3591,7 +3591,7 @@ view("tracker", "Tracker", (main) => {
   const acts = (t) => `<span class="tact"><button class="link" data-tact="archive" data-id="${esc(t.id)}">${t.archived ? "Restore" : "Archive"}</button><button class="link danger" data-tact="delete" data-id="${esc(t.id)}">Delete</button></span>`;
   const card = (t) => {
     const leads = leadCount(t);
-    const when = [t.appliedAt && `Applied ${fmtDate(t.appliedAt)}`, !isFollowUpDue(t) && t.followUpAt && !t.archived && ["applied", "interviewing", "saved"].includes(t.status) && `Follow up ${fmtDate(t.followUpAt)}`].filter(Boolean);
+    const when = [t.appliedAt && `Applied ${fmtDate(t.appliedAt)}`, S.status?.followUpReminders !== false && !isFollowUpDue(t) && t.followUpAt && !t.archived && ["applied", "interviewing", "saved"].includes(t.status) && `Follow up ${fmtDate(t.followUpAt)}`].filter(Boolean);
     const chips = [["rejected", "ghosted", "withdrawn"].includes(t.status) && `<span class="badge st-chip st-${t.status}">${STATUS_LABEL[t.status]}</span>`, t.source && `<span class="badge platform${/linkedin/i.test(t.source) ? " li" : ""}">${esc(t.source)}</span>`, t.type && t.type !== "Unspecified" && `<span class="badge">${esc(t.type)}</span>`, leads && `<span class="badge accent">${leads} lead${leads > 1 ? "s" : ""} here</span>`].filter(Boolean);
     return `<div class="app-card ${t.archived ? "dim" : ""}" data-app="${esc(t.id)}" tabindex="0" role="button">
       <div class="ac-role">${esc(t.role)}</div><div class="ac-co">${esc(t.company)}</div>
@@ -3896,7 +3896,8 @@ view("settings", "Settings", async (main) => {
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}
   <form id="setForm" class="stack" autocomplete="off">
     <div class="card"><h2>Follow-up reminders</h2>
-      <p class="small muted">After you mark a job as applied, a one-time "Time to follow up" reminder shows on it in the Tracker. Clear it and it stays cleared.</p>
+      <p class="small muted">After you mark a job as applied, a one-time "Follow up" reminder shows on it in the Tracker. Clear it and it stays cleared.</p>
+      <label class="check" style="margin:0 0 12px"><input type="checkbox" name="followUpReminders" id="fuOn" ${s.followUpReminders === false ? "" : "checked"}>Show follow-up reminders</label>
       <div class="field"><label for="fuDays">Remind me after</label><select name="followUpDays" id="fuDays" style="max-width:200px">${[2, 3, 5, 7, 10, 14].map((n) => `<option value="${n}" ${(+s.followUpDays || 5) === n ? "selected" : ""}>${n} days</option>`).join("")}</select></div></div>
     <div class="card"><h2>AI provider</h2>
       <p class="small muted">Used for evaluation, tailoring, resume structuring, cover letters, outreach, referral plans and interview prep. Billed to your own account with that provider.</p>
@@ -3996,7 +3997,7 @@ view("settings", "Settings", async (main) => {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    const body = { apifyJobActor: (fd.get("apifyJobActor") || "").trim(), apifyCompanyActor: (fd.get("apifyCompanyActor") || "").trim(), aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), followUpDays: Number(fd.get("followUpDays")) || 5, jsearchPages: Number(fd.get("jsearchPages")) || 1, searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
+    const body = { apifyJobActor: (fd.get("apifyJobActor") || "").trim(), apifyCompanyActor: (fd.get("apifyCompanyActor") || "").trim(), aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), followUpDays: Number(fd.get("followUpDays")) || 5, followUpReminders: !!fd.get("followUpReminders"), jsearchPages: Number(fd.get("jsearchPages")) || 1, searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
     const compat = (S.status.providers || []).filter((pv) => pv.id !== "claude");
     for (const pv of compat) { const m = fd.get(`${pv.id}Model`); if (m !== null) body[`${pv.id}Model`] = m; }
     for (const id of ["custom", "local"]) if (fd.get(`${id}BaseUrl`) !== null) body[`${id}BaseUrl`] = fd.get(`${id}BaseUrl`);

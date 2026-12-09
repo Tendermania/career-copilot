@@ -673,3 +673,17 @@ img.logo { background: none; box-shadow: none; object-fit: contain; }
 .studio-list { margin: 0; padding: 0; list-style: none; }
 .studio { display: flex; gap: 12px; padding: 14px 0; border-top: 1px solid var(--border); }
 .studio:first-child { border-top: 0; }
+
+/* ---------- Follow-up reminder: a roomy bar, not a tight pill ---------- */
+.followup, .app-card .followup { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; max-width: none; box-sizing: border-box; margin-top: 6px; padding: 8px 12px; border-radius: 9px; font-size: .84rem; animation: none; }
+.followup > span { font-weight: 700; }
+.followup .link { font-size: .8rem; font-weight: 600; flex: none; }
+td .followup { display: inline-flex; width: auto; padding: 4px 10px; }
+
+/* ---------- Sidebar: stays put; compact on short windows so nothing has to scroll ---------- */
+.sidebar { overscroll-behavior: contain; scrollbar-width: thin; }
+@media (max-height: 900px) and (min-width: 861px) {
+  .sidebar { padding-top: 8px; padding-bottom: 12px; }
+  .sidebar a { padding-top: 5px !important; padding-bottom: 5px !important; font-size: .9rem; }
+  .sidebar .nav-group { margin-top: 8px !important; margin-bottom: 2px; }
+}
