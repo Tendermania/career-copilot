@@ -745,7 +745,7 @@ function renderNav() {
   fp.closest("label").title = "Your active career focus. It sets your job-search roles, ATS keywords, AI writing context and the example text across the app. Switch it any time.";
 }
 
-const BUSY_MAP = { interests: ["angles", "voice"], evaluate: ["evaluate", "tailor"], jobs: ["jobs"], companies: ["company"], targets: ["tfit"], networking: ["referral", "outreach", "leadplan", "netplan", "rankconn", "referrers", "refmsgs"], cover: ["cover", "humanize", "brief", "revise"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
+const BUSY_MAP = { interests: ["angles", "voice"], evaluate: ["evaluate", "tailor"], jobs: ["jobs", "studios"], companies: ["company"], targets: ["tfit"], networking: ["referral", "outreach", "leadplan", "netplan", "rankconn", "referrers", "refmsgs"], cover: ["cover", "humanize", "brief", "revise"], interview: ["interview"], profile: ["about"], resumes: ["structure"], ats: ["extract"] };
 function updateNavBusy() {
   for (const el of $$("[data-busy]")) el.hidden = !((BUSY_MAP[el.dataset.busy] || []).some((k) => S.pending[k]) || (el.dataset.busy === "targets" && Object.keys(S.pending).some((k) => k.startsWith("tf:"))));
 }
@@ -784,8 +784,8 @@ function closeMenu() {
 const pageHead = (title, sub, actions = "") => `<div class="page-head"><div><h1>${esc(title)}</h1>${sub ? `<p>${sub}</p>` : ""}</div>${actions ? `<div class="row">${actions}</div>` : ""}</div>`;
 
 // ================= Dashboard =================
-const STATUSES = ["saved", "applied", "interviewing", "offer", "rejected", "ghosted"];
-const STATUS_LABEL = { saved: "Saved", applied: "Applied", interviewing: "Interviewing", offer: "Offer", rejected: "Rejected", ghosted: "Ghosted" };
+const STATUSES = ["saved", "applied", "responded", "interviewing", "offer", "rejected", "ghosted", "withdrawn"];
+const STATUS_LABEL = { saved: "Saved", applied: "Applied", interviewing: "Interviewing", offer: "Offer", rejected: "Rejected", ghosted: "Ghosted", responded: "Responded", withdrawn: "Withdrawn" };
 // Days after applying that the follow-up reminder appears (Settings, default 5).
 const followUpDays = () => Math.min(60, Math.max(1, Number(S.status?.followUpDays) || 5));
 const dayAfter = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
@@ -1939,6 +1939,77 @@ function filteredJobs(all, { ignoreLevel = false } = {}) {
 // ================= Hidden opportunities =================
 // Posts and threads that never reach a job board: Hacker News "who is hiring" and
 // freelancer threads, Mastodon hashtags, plus an optional Claude web hunt.
+// ---- Agency & studio finder: companies to approach directly, of the lead type you pick.
+const LEAD_TYPES = [
+  { id: "motion", label: "Motion & animation studios", desc: "studios making animation, motion design and explainers for clients" },
+  { id: "ad", label: "Ad & creative agencies", desc: "agencies producing campaigns, social and brand video for clients" },
+  { id: "brand", label: "Branding & design studios", desc: "identity, brand and digital design studios that use motion" },
+  { id: "production", label: "Video production companies", desc: "commercial, corporate and content production houses" },
+  { id: "game", label: "Game & interactive studios", desc: "game developers and interactive or XR studios needing animators and UI motion" },
+  { id: "inhouse", label: "In-house creative teams", desc: "brands, startups and product companies with their own creative or motion team" },
+  { id: "freelance", label: "Studios that hire freelancers", desc: "studios that publicly post freelance calls or keep a freelancer roster" },
+  { id: "staffing", label: "Creative staffing & recruiters", desc: "recruiting firms placing creative contractors with clients" },
+];
+function studiosHTML() {
+  const f = S.ui.studioForm ||= { types: ["motion"], region: "", keywords: "", size: "", remote: true };
+  const web = S.status.ai?.webSearch && S.status.aiReady;
+  return `<form class="card" id="studioForm">
+    <div class="notice info" style="margin-bottom:12px"><div class="grow"><b>Find places to approach directly.</b> Pick the kind of lead you want and the AI searches the web for real companies of that type, with what they do and the best way in. ${web ? "" : `<b>This needs an AI key and web search</b>: set them up in <a href="#/settings">Settings</a>.`}</div></div>
+    <div class="field"><label>Type of lead <span class="hint">pick one or more</span></label>
+      <div class="checks wide">${LEAD_TYPES.map((t) => `<label class="check" title="${esc(t.desc)}"><input type="checkbox" name="types" value="${t.id}" ${f.types.includes(t.id) ? "checked" : ""}><span>${esc(t.label)}</span></label>`).join("")}</div></div>
+    <div class="grid cols-3" style="margin-top:12px">
+      <div class="field"><label>Where <span class="hint">city, state or country; blank for anywhere</span></label><input type="text" name="region" value="${esc(f.region)}" placeholder="e.g. Los Angeles, UK"></div>
+      <div class="field"><label>Keywords <span class="hint">optional</span></label><input type="text" name="keywords" value="${esc(f.keywords)}" placeholder="e.g. Rive, explainer, 3D, music video"></div>
+      <div class="field"><label>Company size</label><select name="size">${[["", "Any size"], ["boutique (under 20 people)", "Boutique (under 20)"], ["mid-size (20 to 200 people)", "Mid-size (20 to 200)"], ["large (200+ people)", "Large (200+)"]].map(([v, l]) => `<option value="${esc(v)}" ${f.size === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    </div>
+    <label class="check" style="margin:6px 0 4px"><input type="checkbox" name="remote" ${f.remote ? "checked" : ""}>Open to remote or freelance work</label>
+    ${webPickerHTML()}
+    <div class="row" style="margin-top:12px"><button class="btn primary" type="submit"><span class="ai-dot"></span>Find leads</button></div>
+  </form>
+  <div style="margin-top:14px">${slotHTML("studios")}</div>`;
+}
+slots.studios = {
+  empty: () => `<div class="card empty">Pick a lead type and press Find leads.</div>`,
+  render: (r) => {
+    const list = r.data?.studios || [];
+    if (!list.length) return `<div class="card empty">Nothing solid came back for that. Try a wider area, fewer keywords, or another lead type.</div>`;
+    const site = (w) => (/^https?:/i.test(w) ? w : `https://${w}`);
+    return `<div class="card"><div class="row small" style="margin-bottom:10px"><b>${list.length} lead${list.length > 1 ? "s" : ""}</b><span class="muted">Found on the open web. Check each before reaching out.</span></div>
+      <ul class="list studio-list">${list.map((x, i) => `<li class="studio" data-st="${i}"><div class="grow"><div class="row" style="gap:8px"><b>${esc(x.name)}</b>${x.kind ? `<span class="badge accent">${esc(x.kind)}</span>` : ""}${x.size ? `<span class="badge">${esc(x.size)}</span>` : ""}${x.location ? `<span class="small muted">${esc(x.location)}</span>` : ""}</div>
+        <p class="small" style="margin:4px 0">${esc(x.whatTheyDo)}</p>
+        <p class="small muted" style="margin:2px 0"><b>Why they fit:</b> ${esc(x.whyFit)}</p>
+        <p class="small muted" style="margin:2px 0"><b>Way in:</b> ${esc(x.howToReach)}</p>
+        <div class="row" style="gap:8px;margin-top:8px">${x.website ? `<a class="btn small" href="${esc(site(x.website))}" target="_blank" rel="noopener">Website ↗</a>` : ""}${x.url && x.url !== x.website ? `<a class="btn small ghost" href="${esc(x.url)}" target="_blank" rel="noopener">Source ↗</a>` : ""}<button class="btn small" data-sact="lead">Add as lead</button><button class="btn small" data-sact="target">Add to target companies</button><button class="btn small" data-sact="contact">Find a contact</button></div></div></li>`).join("")}</ul></div>`;
+  },
+};
+function bindStudios(main) {
+  const form = $("#studioForm");
+  const read = () => {
+    const fd = new FormData(form);
+    return { types: fd.getAll("types"), region: (fd.get("region") || "").trim(), keywords: (fd.get("keywords") || "").trim(), size: fd.get("size") || "", remote: !!fd.get("remote") };
+  };
+  form.addEventListener("change", () => { S.ui.studioForm = read(); });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = (S.ui.studioForm = read());
+    if (!f.types.length) return toast("Pick at least one type of lead.", "bad");
+    runAI("studios", "findStudios", { types: LEAD_TYPES.filter((t) => f.types.includes(t.id)).map(({ label, desc }) => ({ label, desc })), region: f.region, keywords: f.keywords, size: f.size, remote: f.remote, role: activeFocus().roles?.[0] || "" }, { label: "Searching the web for studios and agencies…", expect: 90 });
+  });
+  main.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-sact]");
+    if (!b) return;
+    const x = S.results.studios?.data?.studios?.[+b.closest("[data-st]").dataset.st];
+    if (!x) return;
+    if (b.dataset.sact === "lead") editLead(null, { name: "", title: "", company: x.name, url: x.website || x.url || "", source: "studio search", relationship: "Cold (no link yet)", notes: `${x.whatTheyDo}\nWay in: ${x.howToReach}` });
+    if (b.dataset.sact === "target") {
+      const items = (S.targets.items ||= []);
+      if (items.some((t) => t.name.toLowerCase() === x.name.toLowerCase())) return toast("Already in your target companies");
+      items.unshift({ id: uid(), name: x.name, role: activeFocus().roles?.[0] || "", url: x.website || "", linkedin: "", notes: `${x.kind || ""}${x.location ? ` · ${x.location}` : ""}\n${x.whatTheyDo}`.trim(), addedAt: new Date().toISOString(), analysis: null });
+      commitTargets(); toast("Added to Target companies");
+    }
+    if (b.dataset.sact === "contact") findContactDialog({ company: x.name, title: "hiring or creative lead", description: x.whatTheyDo, url: x.website || "" }, (line) => { navigator.clipboard?.writeText(line); toast("Copied. Paste it where you keep contacts."); });
+  });
+}
 const HID_SOURCES = [["hn", "Hacker News", "“Who is hiring?” and “Seeking freelancer?” threads"], ["mastodon", "Mastodon", "public #hiring and field hashtags"]];
 const hidDefaults = () => { const f = activeFocus(); return { queries: [...(f.roles || []).slice(0, 4), ...(f.keywords || []).slice(0, 4)].join(", "), maxAgeDays: 30, sources: ["hn", "mastodon"], minFit: 0, text: "" }; };
 
@@ -2016,8 +2087,8 @@ view("jobs", "Jobs", (main, params) => {
   if (!S.results.jobs && S.ui.lastSearch) S.results.jobs = { ...S.ui.lastSearch, status: {}, dropped: {}, restored: true };
   const tab = S.ui.jobsTab;
   main.innerHTML = `${pageHead("Jobs", "Currently open postings from many boards. Expired and old postings are dropped, the best matches are opened to confirm they are still live, and each job shows how it pays, what it pays, a seven-part fit score and red flags.")}
-  <div class="tabs" role="tablist"><button role="tab" aria-selected="${tab !== "saved" && tab !== "hidden"}" data-jt="results">Search</button><button role="tab" aria-selected="${tab === "hidden"}" data-jt="hidden">Hidden opportunities</button><button role="tab" aria-selected="${tab === "saved"}" data-jt="saved">Saved (${S.savedJobs.items.length})</button></div>
-  ${tab === "hidden" ? hiddenHTML() : tab === "saved" ? `<div id="savedList">${S.savedJobs.items.length ? S.savedJobs.items.map(jobCardHTML).join("") : '<div class="card empty">No saved jobs yet.</div>'}</div>` : `
+  <div class="tabs" role="tablist"><button role="tab" aria-selected="${tab !== "saved" && tab !== "hidden" && tab !== "studios"}" data-jt="results">Search</button><button role="tab" aria-selected="${tab === "studios"}" data-jt="studios">Agencies &amp; studios</button><button role="tab" aria-selected="${tab === "hidden"}" data-jt="hidden">Hidden opportunities</button><button role="tab" aria-selected="${tab === "saved"}" data-jt="saved">Saved (${S.savedJobs.items.length})</button></div>
+  ${tab === "studios" ? studiosHTML() : tab === "hidden" ? hiddenHTML() : tab === "saved" ? `<div id="savedList">${S.savedJobs.items.length ? S.savedJobs.items.map(jobCardHTML).join("") : '<div class="card empty">No saved jobs yet.</div>'}</div>` : `
   <form class="card" id="searchForm">
     <div class="grid cols-3">
       <div class="field" style="grid-column:span 2"><label>Search for <span class="hint">comma-separated; from your active focus</span></label><input type="text" name="queries" value="${esc(f.queries)}"></div>
@@ -2041,6 +2112,7 @@ view("jobs", "Jobs", (main, params) => {
   bindJobActions(main);
   if (tab === "saved") recheckSaved();
   if (tab === "hidden") { bindHidden(main); return; }
+  if (tab === "studios") { bindStudios(main); return; }
   const form = $("#searchForm");
   if (!form) return;
   form.addEventListener("change", () => {
@@ -3473,7 +3545,7 @@ function editApplication(t = null) {
 
 const monthOf = (t) => String(t.appliedAt || t.savedAt || (t.history?.[0]?.at || "").slice(0, 10) || "").slice(0, 7);
 const monthLabel = (m) => (m ? new Date(`${m}-15T12:00:00`).toLocaleDateString(undefined, { month: "long", year: "numeric" }) : "No date");
-const DONE_STATUSES = ["rejected", "ghosted"];
+const DONE_STATUSES = ["rejected", "ghosted", "withdrawn"];
 
 function archiveApp(id, on = true) {
   const t = S.tracker.items.find((x) => x.id === id);
@@ -3510,9 +3582,9 @@ view("tracker", "Tracker", (main) => {
   const scoped = shown.filter((t) => !month || monthOf(t) === month);
   const items = tq ? scoped.filter((t) => `${t.role} ${t.company} ${t.notes} ${t.contacts} ${t.location}`.toLowerCase().includes(tq)) : scoped;
   const due = all.filter(isFollowUpDue);
-  const sent = scoped.filter((t) => t.appliedAt || ["applied", "interviewing", "offer", "rejected", "ghosted"].includes(t.status));
+  const sent = scoped.filter((t) => t.appliedAt || ["applied", "responded", "interviewing", "offer", "rejected", "ghosted", "withdrawn"].includes(t.status));
   const weekAgo = addDays(-7);
-  const heard = sent.filter((t) => ["interviewing", "offer", "rejected"].includes(t.status)).length;
+  const heard = sent.filter((t) => ["responded", "interviewing", "offer", "rejected"].includes(t.status)).length;
   const leadCount = (t) => leadsAt(t.company).length;
   const doneCount = all.filter((t) => !t.archived && DONE_STATUSES.includes(t.status)).length;
   const scopeLabel = month ? monthLabel(month) : show === "archived" ? "archived" : "total";
@@ -3520,12 +3592,12 @@ view("tracker", "Tracker", (main) => {
   const card = (t) => {
     const leads = leadCount(t);
     const when = [t.appliedAt && `Applied ${fmtDate(t.appliedAt)}`, !isFollowUpDue(t) && t.followUpAt && !t.archived && ["applied", "interviewing", "saved"].includes(t.status) && `Follow up ${fmtDate(t.followUpAt)}`].filter(Boolean);
-    const chips = [t.source && `<span class="badge platform${/linkedin/i.test(t.source) ? " li" : ""}">${esc(t.source)}</span>`, t.type && t.type !== "Unspecified" && `<span class="badge">${esc(t.type)}</span>`, leads && `<span class="badge accent">${leads} lead${leads > 1 ? "s" : ""} here</span>`].filter(Boolean);
+    const chips = [["rejected", "ghosted", "withdrawn"].includes(t.status) && `<span class="badge st-chip st-${t.status}">${STATUS_LABEL[t.status]}</span>`, t.source && `<span class="badge platform${/linkedin/i.test(t.source) ? " li" : ""}">${esc(t.source)}</span>`, t.type && t.type !== "Unspecified" && `<span class="badge">${esc(t.type)}</span>`, leads && `<span class="badge accent">${leads} lead${leads > 1 ? "s" : ""} here</span>`].filter(Boolean);
     return `<div class="app-card ${t.archived ? "dim" : ""}" data-app="${esc(t.id)}" tabindex="0" role="button">
       <div class="ac-role">${esc(t.role)}</div><div class="ac-co">${esc(t.company)}</div>
       ${chips.length ? `<div class="ac-chips">${chips.join("")}</div>` : ""}
       ${when.length ? `<div class="ac-when">${when.map((x) => `<div>${esc(x)}</div>`).join("")}</div>` : ""}
-      ${isFollowUpDue(t) ? `<div class="followup" title="Reminder: it's been ${followUpDays()}+ days since you applied"><span>⏰ Time to follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}" aria-label="Clear this reminder for good">Clear</button></div>` : ""}
+      ${isFollowUpDue(t) ? `<div class="followup" title="Reminder: it's been ${followUpDays()}+ days since you applied"><span>⏰ Follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}" aria-label="Clear this reminder for good">Clear</button></div>` : ""}
       <div class="ac-foot">${acts(t)}</div></div>`;
   };
   const rows = (list) => list.map((t) => `<tr data-app="${esc(t.id)}" class="${t.archived ? "dim" : ""}" style="cursor:pointer"><td><b>${esc(t.role)}</b></td><td>${esc(t.company)}</td><td>${STATUS_LABEL[t.status]}${t.archived ? ' <span class="badge">archived</span>' : ""}</td><td>${fmtDate(t.appliedAt)}</td><td ${isFollowUpDue(t) ? 'style="color:var(--bad);font-weight:600"' : ""}>${t.archived ? "" : isFollowUpDue(t) ? `<span class="followup"><span>⏰ Time to follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}">Clear</button></span>` : t.followUpDone ? "" : fmtDate(t.followUpAt)}</td><td>${esc(t.type)}</td><td>${leadCount(t) || ""}</td><td class="small">${esc(resumeById(t.resumeId)?.name || "")}</td><td>${acts(t)}</td></tr>`).join("");
@@ -3540,15 +3612,16 @@ view("tracker", "Tracker", (main) => {
       const g = items.filter((t) => monthOf(t) === m).sort((a, b) => String(b.appliedAt || b.savedAt || "").localeCompare(String(a.appliedAt || a.savedAt || "")));
       const n = (st) => g.filter((t) => t.status === st).length;
       const applied = g.filter((t) => t.appliedAt || t.status !== "saved").length;
-      const chips = [[applied, "applied"], [n("interviewing"), "interviewing"], [n("offer"), "offer"], [n("rejected"), "rejected"], [n("ghosted"), "no reply"], [n("saved"), "just saved"]].filter(([c]) => c);
+      const chips = [[applied, "applied"], [n("responded"), "responded"], [n("interviewing"), "interviewing"], [n("offer"), "offer"], [n("rejected"), "rejected"], [n("withdrawn"), "withdrawn"], [n("ghosted"), "no reply"], [n("saved"), "just saved"]].filter(([c]) => c);
       return `<div class="card" style="margin-bottom:14px"><div class="card-head"><h2>${esc(monthLabel(m))}</h2><span class="spacer"></span><span class="muted small">${g.length} job${g.length === 1 ? "" : "s"}</span></div>
         <div class="chips" style="margin-bottom:10px">${chips.map(([c, l]) => `<span class="chip">${c} ${l}</span>`).join("")}</div>
         <div class="table-wrap"><table>${head}<tbody>${rows(g)}</tbody></table></div></div>`;
     }).join("");
   } else if (mode === "board") {
-    const by = Object.fromEntries(STATUSES.map((st) => [st, items.filter((t) => t.status === st)]));
-    // Lanes with cards get room to breathe; empty ones shrink to a slim column so all six fit on screen.
-    body = `<div class="kanban" style="grid-template-columns:${STATUSES.map((st) => (by[st].length ? "minmax(200px,1.4fr)" : "minmax(148px,.7fr)")).join(" ")}">${STATUSES.map((st) => `<section class="lane st-${st}${by[st].length ? "" : " empty"}" aria-label="${STATUS_LABEL[st]}"><h4><span class="dot"></span><span class="lane-name">${STATUS_LABEL[st]}</span>${by[st].length ? `<span class="lane-count">${by[st].length}</span>` : ""}</h4>${by[st].length ? by[st].map(card).join("") : `<div class="lane-empty">Nothing yet</div>`}</section>`).join("")}</div>`;
+    const LANES = [["saved", "Saved", ["saved"]], ["applied", "Applied", ["applied"]], ["responded", "Responded", ["responded"]], ["interviewing", "Interviewing", ["interviewing"]], ["offer", "Offer", ["offer"]], ["closed", "Closed", ["rejected", "ghosted", "withdrawn"]]];
+    const by = Object.fromEntries(LANES.map(([id, , sts]) => [id, items.filter((t) => sts.includes(t.status))]));
+    // Lanes with cards get room to breathe; empty ones shrink to a slim column so all of them fit on screen.
+    body = `<div class="kanban" style="grid-template-columns:${LANES.map(([id]) => (by[id].length ? "minmax(190px,1.4fr)" : "minmax(140px,.7fr)")).join(" ")}">${LANES.map(([id, label]) => `<section class="lane st-${id}${by[id].length ? "" : " empty"}" aria-label="${label}"><h4><span class="dot"></span><span class="lane-name">${label}</span>${by[id].length ? `<span class="lane-count">${by[id].length}</span>` : ""}</h4>${by[id].length ? by[id].map(card).join("") : `<div class="lane-empty">Nothing yet</div>`}</section>`).join("")}</div>`;
   }
   else body = `<div class="card table-wrap"><table>${head}<tbody>${rows(items)}</tbody></table></div>`;
 
@@ -3565,7 +3638,7 @@ view("tracker", "Tracker", (main) => {
     <select id="trShow" class="mini" aria-label="Show"><option value="active" ${show === "active" ? "selected" : ""}>Active</option><option value="archived" ${show === "archived" ? "selected" : ""}>Archived (${all.filter((t) => t.archived).length})</option><option value="all" ${show === "all" ? "selected" : ""}>Everything</option></select>
     <select id="trMonth" class="mini" aria-label="Month"><option value="">All months</option>${months.map((m) => `<option value="${m}" ${m === month ? "selected" : ""}>${esc(monthLabel(m))} (${shown.filter((t) => monthOf(t) === m).length})</option>`).join("")}</select>
     <input type="search" id="trackerSearch" placeholder="Search applications…" value="${esc(S.ui.trackerSearch || "")}" style="max-width:220px">
-    ${doneCount && show !== "archived" ? `<button class="btn small" id="archiveDone" title="Archive every application marked Rejected or Ghosted">Archive ${doneCount} rejected / no reply</button>` : ""}
+    ${doneCount && show !== "archived" ? `<button class="btn small" id="archiveDone" title="Archive every application marked Rejected, Ghosted or Withdrawn">Archive ${doneCount} closed (rejected, withdrawn, no reply)</button>` : ""}
   </div>
   ${body}`;
 
@@ -3580,7 +3653,7 @@ view("tracker", "Tracker", (main) => {
   $("#trMonth").addEventListener("change", (e) => { S.ui.trackerMonth = e.target.value; rerender(); });
   $("#archiveDone")?.addEventListener("click", () => {
     const list = all.filter((t) => !t.archived && DONE_STATUSES.includes(t.status));
-    if (!confirm(`Archive ${list.length} rejected / no-reply application${list.length > 1 ? "s" : ""}? You can restore them from Show → Archived.`)) return;
+    if (!confirm(`Archive ${list.length} rejected / withdrawn / no-reply application${list.length > 1 ? "s" : ""}? You can restore them from Show → Archived.`)) return;
     for (const t of list) { t.archived = true; t.archivedAt = new Date().toISOString(); }
     save("tracker");
     S.net = null;
@@ -3860,6 +3933,12 @@ view("settings", "Settings", async (main) => {
         ${keyField("usajobsKey", "USAJOBS key", "", "https://developer.usajobs.gov/apirequest/")}
         <div class="field"><label>USAJOBS email</label><input type="email" name="usajobsEmail" value="${esc(s.usajobsEmail)}"></div>
       </div></div>
+    <div class="card"><h2>LinkedIn reading (Apify) <span class="hint">optional</span></h2>
+      <p class="small muted" style="margin-top:0">LinkedIn blocks normal reading. With an <a href="https://apify.com" target="_blank" rel="noopener">Apify</a> token, pasting a LinkedIn job or company link into the application form's autofill fills it in, and LinkedIn company pages feed the company research. Runs use your own Apify credit.</p>
+      <div class="grid cols-3">${keyField("apifyApiKey", "Apify API token", "Apify Console → Settings → API & Integrations.", "https://console.apify.com/settings/integrations")}
+        <div class="field"><label>Job post scraper <span class="hint">actor</span></label><input type="text" name="apifyJobActor" value="${esc(s.apifyJobActor)}" placeholder="curious_coder~linkedin-jobs-scraper"></div>
+        <div class="field"><label>Company page scraper <span class="hint">actor</span></label><input type="text" name="apifyCompanyActor" value="${esc(s.apifyCompanyActor)}" placeholder="harvestapi~linkedin-company"></div></div>
+      <div class="hint">Apify's community scrapers change over time. If one stops working, paste another actor's name here.</div></div>
     <div class="card"><h2>Contact finder <span class="hint">optional</span></h2>
       <p class="small muted" style="margin-top:0">Finds real people in a job's hiring chain (hiring manager, department head, recruiter) from the application form's “Find a contact” button. Uses <a href="https://prospeo.io" target="_blank" rel="noopener">Prospeo</a> credits on your own account.</p>
       <div class="grid cols-3">${keyField("prospeoApiKey", "Prospeo API key", "Get it from your Prospeo dashboard.", "https://prospeo.io")}</div></div>
@@ -3917,11 +3996,11 @@ view("settings", "Settings", async (main) => {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    const body = { aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), followUpDays: Number(fd.get("followUpDays")) || 5, jsearchPages: Number(fd.get("jsearchPages")) || 1, searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
+    const body = { apifyJobActor: (fd.get("apifyJobActor") || "").trim(), apifyCompanyActor: (fd.get("apifyCompanyActor") || "").trim(), aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), followUpDays: Number(fd.get("followUpDays")) || 5, jsearchPages: Number(fd.get("jsearchPages")) || 1, searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
     const compat = (S.status.providers || []).filter((pv) => pv.id !== "claude");
     for (const pv of compat) { const m = fd.get(`${pv.id}Model`); if (m !== null) body[`${pv.id}Model`] = m; }
     for (const id of ["custom", "local"]) if (fd.get(`${id}BaseUrl`) !== null) body[`${id}BaseUrl`] = fd.get(`${id}BaseUrl`);
-    for (const k of ["anthropicApiKey", ...compat.map((pv) => `${pv.id}ApiKey`), "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey", "prospeoApiKey"]) if (fd.get(k)) body[k] = fd.get(k);
+    for (const k of ["anthropicApiKey", ...compat.map((pv) => `${pv.id}ApiKey`), "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey", "prospeoApiKey", "apifyApiKey"]) if (fd.get(k)) body[k] = fd.get(k);
     try {
       await api("PUT", "/api/state/settings", body);
       await refreshStatus();

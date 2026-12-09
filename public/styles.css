@@ -664,3 +664,12 @@ img.logo { background: none; box-shadow: none; object-fit: contain; }
 .fc-person { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
 .fc-person .row { margin-left: auto; }
 @media (max-width: 640px) { .fc-person { flex-direction: column; align-items: flex-start; } }
+
+/* ---------- Follow-up pill: always one row ---------- */
+.followup, .app-card .followup { flex-wrap: nowrap; white-space: nowrap; width: max-content; max-width: 100%; }
+.followup > span { white-space: nowrap; }
+.lane.st-closed { --lc: var(--bad); } .lane.st-responded { --lc: var(--info); }
+.badge.st-rejected { background: var(--bad-soft); color: var(--bad); } .badge.st-withdrawn { background: var(--warn-soft); color: var(--warn); } .badge.st-ghosted { background: var(--surface-2); color: var(--muted); }
+.studio-list { margin: 0; padding: 0; list-style: none; }
+.studio { display: flex; gap: 12px; padding: 14px 0; border-top: 1px solid var(--border); }
+.studio:first-child { border-top: 0; }

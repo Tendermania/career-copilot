@@ -11,6 +11,7 @@ import { parseConnections, referralCandidates, keepSourced, overview, buildConte
 import { usageFor, keyId } from "./lib/usage.js";
 import { readCompanySite, readLinkedInPage, readJobPage } from "./lib/sitepage.js";
 import { stripHtml } from "./lib/text.js";
+import { linkedinJob, linkedinCompany, isLinkedIn, isLinkedInCompany, ApifyError } from "./lib/apify.js";
 import { fallbackTiers, findPeople, revealEmail, ProspeoError } from "./lib/prospeo.js";
 import { searchJobs, verifyPosting, pruneClosed, assess, SOURCE_INFO, AGENCY_DIRECTORY } from "./lib/jobs.js";
 import { experienceYears } from "./lib/fit.js";
@@ -31,7 +32,7 @@ const PORT = Number(process.env.PORT) || 5317;
 const HOST = process.env.HOST || "127.0.0.1";
 const MAX_BODY = 25 * 1024 * 1024;
 const COMPANY_TTL = 14 * 86400000;
-const SECRET_KEYS = ["anthropicApiKey", ...Object.keys(COMPAT).map((id) => fieldsFor(id).key), "prospeoApiKey", "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey"];
+const SECRET_KEYS = ["anthropicApiKey", ...Object.keys(COMPAT).map((id) => fieldsFor(id).key), "prospeoApiKey", "apifyApiKey", "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey"];
 
 const VERSION = "1.3.0";
 
@@ -80,7 +81,7 @@ function publicSettings() {
 function saveSettings(incoming = {}) {
   const saved = read("settings", {}) || {};
   const next = { ...saved };
-  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "prospeoApiKey", "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "serperApiKey", "searchProviders", "disabledSources", "customSites", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks", "followUpDays", "jsearchPages"];
+  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "prospeoApiKey", "apifyApiKey", "apifyJobActor", "apifyCompanyActor", "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "serperApiKey", "searchProviders", "disabledSources", "customSites", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks", "followUpDays", "jsearchPages"];
   for (const k of allowed) {
     if (!(k in incoming)) continue;
     let v = incoming[k];
@@ -471,7 +472,12 @@ async function loadSite(input) {
   const web = String(input.companyUrl || "").trim(), li = String(input.linkedinUrl || "").trim();
   if (!web && !li) { delete input.siteOnly; return out; }
   const texts = [], errors = [];
-  for (const [value, read] of [[web, readCompanySite], [li, readLinkedInPage]]) {
+  const readLi = async (u) => {
+    const st = settings();
+    if (st.apifyApiKey) { try { return await linkedinCompany(u, { key: st.apifyApiKey, actor: st.apifyCompanyActor }); } catch { /* fall back to the public page */ } }
+    return readLinkedInPage(u);
+  };
+  for (const [value, read] of [[web, readCompanySite], [li, readLi]]) {
     if (!value) continue;
     try {
       const site = await read(value);
@@ -733,6 +739,19 @@ route("POST", /^\/api\/jobs\/search$/, async (req, m, body) => {
 
 // Fill the tracker from a posting's address. Sites that publish structured job data need no AI; others are read by the AI.
 route("POST", /^\/api\/jobs\/from-url$/, async (req, m, body) => {
+  if (isLinkedIn(body.url)) {
+    const s = settings();
+    if (!s.apifyApiKey) throw fail(400, "LinkedIn blocks direct reading. Add your Apify token in Settings and I'll read LinkedIn posts and pages through it, or use a screenshot.", "NO_APIFY_KEY");
+    const url = String(body.url).trim();
+    try {
+      if (isLinkedInCompany(url)) {
+        const c = await linkedinCompany(url, { key: s.apifyApiKey, actor: s.apifyCompanyActor });
+        return { data: { company: c.fields.name, role: "", location: c.fields.location, workplace: "Unspecified", type: "Unspecified", salary: "", status: "applied", appliedAt: "", source: "LinkedIn", notes: c.fields.tagline || "" }, url, via: "apify", description: c.text.slice(0, 12000) };
+      }
+      const r = await linkedinJob(url, { key: s.apifyApiKey, actor: s.apifyJobActor });
+      return { ...r, via: "apify" };
+    } catch (e) { throw e instanceof ApifyError ? fail(e.status, e.message, e.code) : e; }
+  }
   const page = await readJobPage(body.url).catch((e) => { throw fail(400, e.message); });
   const j = page.job;
   const org = (typeof j?.hiringOrganization === "string" ? j.hiringOrganization : j?.hiringOrganization?.name) || "";
