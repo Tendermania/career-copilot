@@ -687,3 +687,16 @@ td .followup { display: inline-flex; width: auto; padding: 4px 10px; }
   .sidebar a { padding-top: 5px !important; padding-bottom: 5px !important; font-size: .9rem; }
   .sidebar .nav-group { margin-top: 8px !important; margin-bottom: 2px; }
 }
+
+/* ---------- Current roles ---------- */
+.roles { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.role-card { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border); border-left: 4px solid var(--accent); cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.role-card.working { border-left-color: var(--good); }
+.role-card:hover { border-color: var(--accent); box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 18%, transparent); }
+.rc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.rc-head .ac-role { font-size: 1rem; -webkit-line-clamp: 3; }
+.rc-notes { color: var(--muted); }
+.rc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--border); }
+
+/* tracker toolbar: tabs keep their size, the filters wrap beneath on narrow windows */
+.tabs.grow { flex: 1 1 auto; min-width: max-content; }

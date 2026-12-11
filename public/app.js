@@ -784,8 +784,9 @@ function closeMenu() {
 const pageHead = (title, sub, actions = "") => `<div class="page-head"><div><h1>${esc(title)}</h1>${sub ? `<p>${sub}</p>` : ""}</div>${actions ? `<div class="row">${actions}</div>` : ""}</div>`;
 
 // ================= Dashboard =================
-const STATUSES = ["saved", "applied", "responded", "interviewing", "offer", "rejected", "ghosted", "withdrawn"];
-const STATUS_LABEL = { saved: "Saved", applied: "Applied", interviewing: "Interviewing", offer: "Offer", rejected: "Rejected", ghosted: "Ghosted", responded: "Responded", withdrawn: "Withdrawn" };
+const STATUSES = ["saved", "applied", "responded", "interviewing", "offer", "accepted", "working", "rejected", "ghosted", "withdrawn", "ended"];
+const ROLE_STATUSES = ["accepted", "working"]; // shown in the Current roles area, not on the application board
+const STATUS_LABEL = { saved: "Saved", applied: "Applied", interviewing: "Interviewing", offer: "Offer", rejected: "Rejected", ghosted: "Ghosted", responded: "Responded", withdrawn: "Withdrawn", accepted: "Accepted (not started)", working: "Currently working", ended: "Ended" };
 // Days after applying that the follow-up reminder appears (Settings, default 5).
 const followUpDays = () => Math.min(60, Math.max(1, Number(S.status?.followUpDays) || 5));
 const dayAfter = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
@@ -3468,11 +3469,12 @@ function findContactDialog(job, onAdd) {
   }).catch((err) => { body.innerHTML = errorHTML(err); });
 }
 
-function editApplication(t = null) {
+function editApplication(t = null, preset = null) {
   const isNew = !t;
   t = t ? clone(t) : { id: uid(), company: "", role: "", url: "", location: "", type: "", salary: "", status: "applied", savedAt: today(), appliedAt: today(), followUpAt: dayAfter(today(), followUpDays()), source: "", contacts: "", notes: "", resumeId: "", coverId: "", description: "", history: [] };
+  if (isNew && preset) Object.assign(t, preset);
   const covers = S.documents.items.filter((d) => d.type === "cover");
-  const d = dialog(`<form method="dialog"><div class="dlg-body"><h2>${isNew ? "Add application" : esc(`${t.role} · ${t.company}`)}</h2>
+  const d = dialog(`<form method="dialog"><div class="dlg-body"><h2>${isNew ? (preset ? "Add a current role" : "Add application") : esc(`${t.role} · ${t.company}`)}</h2>
     <div class="autofill" id="autofill">
       <div class="autofill-head"><b>Autofill</b><span class="hint">skip the typing: give me the posting and I'll fill in what I can</span></div>
       <div class="autofill-row">
@@ -3488,6 +3490,8 @@ function editApplication(t = null) {
       <div class="field"><label>Type</label><select name="type"><option value="">—</option>${JOB_TYPES.map((x) => `<option ${t.type === x ? "selected" : ""}>${x}</option>`).join("")}</select></div>
       <div class="field"><label>Date applied <span class="hint">back-date it if you applied earlier</span></label><input type="date" name="appliedAt" value="${esc(t.appliedAt)}" max="${today()}"></div>
       <div class="field"><label>Follow up on</label><div class="row" style="flex-wrap:nowrap"><input type="date" name="followUpAt" value="${esc(t.followUpAt)}"><button type="button" class="btn small" data-plus="7">+7d</button></div></div>
+      <div class="field" data-rolefield ${["accepted", "working", "ended"].includes(t.status) ? "" : "hidden"}><label>Start date</label><input type="date" name="startAt" value="${esc(t.startAt || "")}"></div>
+      <div class="field" data-rolefield ${["working", "ended"].includes(t.status) ? "" : "hidden"}><label>End date <span class="hint">if it ended or has a set end</span></label><input type="date" name="endAt" value="${esc(t.endAt || "")}"></div>
       <div class="field"><label>Posting URL</label><input type="url" name="url" value="${esc(t.url)}"></div>
       <div class="field"><label>Where from <span class="hint">LinkedIn, Indeed, a referral…</span></label><input type="text" name="source" list="srcList" value="${esc(t.source || "")}"><datalist id="srcList">${["LinkedIn", "Indeed", "Glassdoor", "ZipRecruiter", "Company site", "Referral", "Recruiter", "Other"].map((x) => `<option value="${x}">`).join("")}</datalist></div>
       <div class="field"><label>Salary / rate</label><input type="text" name="salary" value="${esc(t.salary)}"></div>
@@ -3509,6 +3513,10 @@ function editApplication(t = null) {
       });
       $("[data-plus]", dlg).addEventListener("click", () => (f.followUpAt.value = dayAfter(f.appliedAt.value || today(), followUpDays())));
       f.status.addEventListener("change", () => {
+        const sv = f.status.value;
+        $$("[data-rolefield]", dlg).forEach((el, i) => { el.hidden = i === 0 ? !["accepted", "working", "ended"].includes(sv) : !["working", "ended"].includes(sv); });
+        if (sv === "working" && !f.startAt.value) f.startAt.value = today();
+        if (sv === "ended" && !f.endAt.value) f.endAt.value = today();
         if (f.status.value === "applied" && !f.appliedAt.value) f.appliedAt.value = today();
         if (["applied", "interviewing"].includes(f.status.value) && !f.followUpAt.value) f.followUpAt.value = dayAfter(f.appliedAt.value || today(), followUpDays());
       });
@@ -3545,6 +3553,21 @@ function editApplication(t = null) {
 
 const monthOf = (t) => String(t.appliedAt || t.savedAt || (t.history?.[0]?.at || "").slice(0, 10) || "").slice(0, 7);
 const monthLabel = (m) => (m ? new Date(`${m}-15T12:00:00`).toLocaleDateString(undefined, { month: "long", year: "numeric" }) : "No date");
+// Roles you have accepted or are working in now, kept apart from the application pipeline.
+const monthsBetween = (a, b) => { const d = Math.max(0, Math.round((new Date(b) - new Date(a)) / 86400000)); return d < 45 ? `${d} day${d === 1 ? "" : "s"}` : d < 700 ? `${Math.round(d / 30.4)} months` : `${(d / 365).toFixed(1)} years`; };
+function rolesHTML(list) {
+  if (!list.length) return `<div class="card empty">Nothing here yet. When an offer is accepted or you start a job, set its status to <b>Accepted</b> or <b>Currently working</b> and it shows up here. You can also <a href="#" id="addRole2">add a role</a> that didn't come through the tracker.</div>`;
+  const sorted = [...list].sort((a, b) => (a.status === b.status ? String(b.startAt || "").localeCompare(String(a.startAt || "")) : a.status === "working" ? -1 : 1));
+  return `<div class="roles">${sorted.map((t) => {
+    const working = t.status === "working";
+    const when = t.startAt ? (working ? `Since ${fmtDate(t.startAt)} · ${monthsBetween(t.startAt, today())}` : t.startAt > today() ? `Starts ${fmtDate(t.startAt)}` : `Start date ${fmtDate(t.startAt)}`) : "No start date yet";
+    return `<div class="role-card ${working ? "working" : "accepted"}" data-app="${esc(t.id)}" tabindex="0" role="button">
+      <div class="rc-head"><div><div class="ac-role">${esc(t.role)}</div><div class="ac-co">${esc(t.company)}</div></div><span class="badge ${working ? "good" : "accent"}">${working ? "Working" : "Accepted"}</span></div>
+      <div class="rc-meta small muted">${[when, t.type, t.salary, t.location].filter(Boolean).map(esc).join(" · ")}</div>
+      ${t.notes ? `<div class="rc-notes small">${esc(t.notes.slice(0, 200))}${t.notes.length > 200 ? "…" : ""}</div>` : ""}
+      <div class="rc-actions">${working ? "" : `<button class="btn small" data-role="start" data-id="${esc(t.id)}">Mark as started</button>`}<button class="btn small ghost" data-role="end" data-id="${esc(t.id)}">Mark as ended</button><button class="btn small ghost" data-role="edit" data-id="${esc(t.id)}">Edit</button></div></div>`;
+  }).join("")}</div>`;
+}
 const DONE_STATUSES = ["rejected", "ghosted", "withdrawn"];
 
 function archiveApp(id, on = true) {
@@ -3576,6 +3599,7 @@ view("tracker", "Tracker", (main) => {
   const month = S.ui.trackerMonth || "";
   const tq = (S.ui.trackerSearch || "").toLowerCase();
   const mode = S.ui.trackerMode || "board";
+  const roles = all.filter((t) => ROLE_STATUSES.includes(t.status) && !t.archived);
   const inShow = (t) => (show === "all" ? true : show === "archived" ? !!t.archived : !t.archived);
   const shown = all.filter(inShow);
   const months = [...new Set(shown.map(monthOf))].sort().reverse();
@@ -3584,7 +3608,7 @@ view("tracker", "Tracker", (main) => {
   const due = all.filter(isFollowUpDue);
   const sent = scoped.filter((t) => t.appliedAt || ["applied", "responded", "interviewing", "offer", "rejected", "ghosted", "withdrawn"].includes(t.status));
   const weekAgo = addDays(-7);
-  const heard = sent.filter((t) => ["responded", "interviewing", "offer", "rejected"].includes(t.status)).length;
+  const heard = sent.filter((t) => ["responded", "interviewing", "offer", "accepted", "working", "ended", "rejected"].includes(t.status)).length;
   const leadCount = (t) => leadsAt(t.company).length;
   const doneCount = all.filter((t) => !t.archived && DONE_STATUSES.includes(t.status)).length;
   const scopeLabel = month ? monthLabel(month) : show === "archived" ? "archived" : "total";
@@ -3592,7 +3616,7 @@ view("tracker", "Tracker", (main) => {
   const card = (t) => {
     const leads = leadCount(t);
     const when = [t.appliedAt && `Applied ${fmtDate(t.appliedAt)}`, S.status?.followUpReminders !== false && !isFollowUpDue(t) && t.followUpAt && !t.archived && ["applied", "interviewing", "saved"].includes(t.status) && `Follow up ${fmtDate(t.followUpAt)}`].filter(Boolean);
-    const chips = [["rejected", "ghosted", "withdrawn"].includes(t.status) && `<span class="badge st-chip st-${t.status}">${STATUS_LABEL[t.status]}</span>`, t.source && `<span class="badge platform${/linkedin/i.test(t.source) ? " li" : ""}">${esc(t.source)}</span>`, t.type && t.type !== "Unspecified" && `<span class="badge">${esc(t.type)}</span>`, leads && `<span class="badge accent">${leads} lead${leads > 1 ? "s" : ""} here</span>`].filter(Boolean);
+    const chips = [["rejected", "ghosted", "withdrawn", "ended"].includes(t.status) && `<span class="badge st-chip st-${t.status}">${STATUS_LABEL[t.status]}</span>`, t.source && `<span class="badge platform${/linkedin/i.test(t.source) ? " li" : ""}">${esc(t.source)}</span>`, t.type && t.type !== "Unspecified" && `<span class="badge">${esc(t.type)}</span>`, leads && `<span class="badge accent">${leads} lead${leads > 1 ? "s" : ""} here</span>`].filter(Boolean);
     return `<div class="app-card ${t.archived ? "dim" : ""}" data-app="${esc(t.id)}" tabindex="0" role="button">
       <div class="ac-role">${esc(t.role)}</div><div class="ac-co">${esc(t.company)}</div>
       ${chips.length ? `<div class="ac-chips">${chips.join("")}</div>` : ""}
@@ -3604,28 +3628,29 @@ view("tracker", "Tracker", (main) => {
   const head = `<thead><tr><th>Role</th><th>Company</th><th>Status</th><th>Applied</th><th>Follow up</th><th>Type</th><th>Leads</th><th>Resume</th><th></th></tr></thead>`;
 
   let body;
-  if (!all.length) body = `<div class="card empty">No applications yet. Add one, or press “I applied” or “Track” on any job.</div>`;
-  else if (!items.length) body = `<div class="card empty">${tq ? `No applications match “${esc(S.ui.trackerSearch)}”.` : show === "archived" ? "Nothing archived yet. Archive an application to tuck it away without deleting it." : "Nothing here for this month."}</div>`;
+  if (!all.length && mode !== "roles") body = `<div class="card empty">No applications yet. Add one, or press “I applied” or “Track” on any job.</div>`;
+  else if (!items.length && mode !== "roles") body = `<div class="card empty">${tq ? `No applications match “${esc(S.ui.trackerSearch)}”.` : show === "archived" ? "Nothing archived yet. Archive an application to tuck it away without deleting it." : "Nothing here for this month."}</div>`;
+  else if (mode === "roles") body = rolesHTML(roles);
   else if (mode === "month") {
     const groups = [...new Set(items.map(monthOf))].sort().reverse();
     body = groups.map((m) => {
       const g = items.filter((t) => monthOf(t) === m).sort((a, b) => String(b.appliedAt || b.savedAt || "").localeCompare(String(a.appliedAt || a.savedAt || "")));
       const n = (st) => g.filter((t) => t.status === st).length;
       const applied = g.filter((t) => t.appliedAt || t.status !== "saved").length;
-      const chips = [[applied, "applied"], [n("responded"), "responded"], [n("interviewing"), "interviewing"], [n("offer"), "offer"], [n("rejected"), "rejected"], [n("withdrawn"), "withdrawn"], [n("ghosted"), "no reply"], [n("saved"), "just saved"]].filter(([c]) => c);
+      const chips = [[applied, "applied"], [n("responded"), "responded"], [n("interviewing"), "interviewing"], [n("offer"), "offer"], [n("rejected"), "rejected"], [n("withdrawn"), "withdrawn"], [n("accepted") + n("working"), "hired"], [n("ghosted"), "no reply"], [n("saved"), "just saved"]].filter(([c]) => c);
       return `<div class="card" style="margin-bottom:14px"><div class="card-head"><h2>${esc(monthLabel(m))}</h2><span class="spacer"></span><span class="muted small">${g.length} job${g.length === 1 ? "" : "s"}</span></div>
         <div class="chips" style="margin-bottom:10px">${chips.map(([c, l]) => `<span class="chip">${c} ${l}</span>`).join("")}</div>
         <div class="table-wrap"><table>${head}<tbody>${rows(g)}</tbody></table></div></div>`;
     }).join("");
   } else if (mode === "board") {
-    const LANES = [["saved", "Saved", ["saved"]], ["applied", "Applied", ["applied"]], ["responded", "Responded", ["responded"]], ["interviewing", "Interviewing", ["interviewing"]], ["offer", "Offer", ["offer"]], ["closed", "Closed", ["rejected", "ghosted", "withdrawn"]]];
+    const LANES = [["saved", "Saved", ["saved"]], ["applied", "Applied", ["applied"]], ["responded", "Responded", ["responded"]], ["interviewing", "Interviewing", ["interviewing"]], ["offer", "Offer", ["offer"]], ["closed", "Closed", ["rejected", "ghosted", "withdrawn", "ended"]]];
     const by = Object.fromEntries(LANES.map(([id, , sts]) => [id, items.filter((t) => sts.includes(t.status))]));
     // Lanes with cards get room to breathe; empty ones shrink to a slim column so all of them fit on screen.
-    body = `<div class="kanban" style="grid-template-columns:${LANES.map(([id]) => (by[id].length ? "minmax(190px,1.4fr)" : "minmax(140px,.7fr)")).join(" ")}">${LANES.map(([id, label]) => `<section class="lane st-${id}${by[id].length ? "" : " empty"}" aria-label="${label}"><h4><span class="dot"></span><span class="lane-name">${label}</span>${by[id].length ? `<span class="lane-count">${by[id].length}</span>` : ""}</h4>${by[id].length ? by[id].map(card).join("") : `<div class="lane-empty">Nothing yet</div>`}</section>`).join("")}</div>`;
+    body = `<div class="kanban" style="grid-template-columns:${LANES.map(([id]) => (by[id].length ? "minmax(190px,1.4fr)" : "minmax(140px,.7fr)")).join(" ")}">${LANES.map(([id, label]) => `<section class="lane st-${id}${by[id].length ? "" : " empty"}" aria-label="${label}"><h4><span class="dot"></span><span class="lane-name">${label}</span>${by[id].length ? `<span class="lane-count">${by[id].length}</span>` : ""}</h4>${by[id].length ? by[id].map(card).join("") : `<div class="lane-empty">Nothing yet</div>`}</section>`).join("")}</div>${roles.length ? `<p class="small muted" style="margin-top:6px">${roles.length} accepted or current role${roles.length > 1 ? "s are" : " is"} in the <a href="#" data-tm="roles">Current roles</a> tab.</p>` : ""}`;
   }
   else body = `<div class="card table-wrap"><table>${head}<tbody>${rows(items)}</tbody></table></div>`;
 
-  main.innerHTML = `${pageHead("Applications", "Every job you've applied to, from saved through offer. Archive what's finished, or view it month by month.", `<button class="btn" id="csvBtn">Export CSV</button><button class="btn primary" id="addApp">+ Add</button>`)}
+  main.innerHTML = `${pageHead("Applications", "Every job you've applied to, from saved through offer. Archive what's finished, or view it month by month.", `<button class="btn" id="csvBtn">Export CSV</button><button class="btn" id="addRole">+ Add a current role</button><button class="btn primary" id="addApp">+ Add</button>`)}
   ${due.length ? `<div class="notice warn" style="margin-bottom:14px"><div class="grow"><b>${due.length} follow-up${due.length > 1 ? "s" : ""} due:</b> ${due.map((t) => esc(`${t.role} @ ${t.company}`)).join(", ")}. A short, friendly check-in is normal about a week after applying.</div></div>` : ""}
   <div class="grid cols-4" style="margin-bottom:14px">
     <div class="card"><div class="stat">${sent.length}</div><div class="stat-label">Applied (${esc(scopeLabel)})</div></div>
@@ -3633,8 +3658,8 @@ view("tracker", "Tracker", (main) => {
     <div class="card"><div class="stat">${sent.filter((t) => t.status === "applied").length}</div><div class="stat-label">Waiting to hear back</div></div>
     <div class="card"><div class="stat">${sent.length ? `${Math.round((heard / sent.length) * 100)}%` : "—"}</div><div class="stat-label">Heard back (${heard} of ${sent.length})</div></div>
   </div>
-  <div class="row" style="margin-bottom:10px">
-    <div class="tabs grow" role="tablist" style="margin-bottom:0"><button role="tab" aria-selected="${mode === "board"}" data-tm="board">Board</button><button role="tab" aria-selected="${mode === "table"}" data-tm="table">Table</button><button role="tab" aria-selected="${mode === "month"}" data-tm="month">By month</button></div>
+  <div class="row" style="margin-bottom:10px;flex-wrap:wrap">
+    <div class="tabs grow" role="tablist" style="margin-bottom:0"><button role="tab" aria-selected="${mode === "board"}" data-tm="board">Board</button><button role="tab" aria-selected="${mode === "table"}" data-tm="table">Table</button><button role="tab" aria-selected="${mode === "month"}" data-tm="month">By month</button><button role="tab" aria-selected="${mode === "roles"}" data-tm="roles">Current roles${roles.length ? ` (${roles.length})` : ""}</button></div>
     <select id="trShow" class="mini" aria-label="Show"><option value="active" ${show === "active" ? "selected" : ""}>Active</option><option value="archived" ${show === "archived" ? "selected" : ""}>Archived (${all.filter((t) => t.archived).length})</option><option value="all" ${show === "all" ? "selected" : ""}>Everything</option></select>
     <select id="trMonth" class="mini" aria-label="Month"><option value="">All months</option>${months.map((m) => `<option value="${m}" ${m === month ? "selected" : ""}>${esc(monthLabel(m))} (${shown.filter((t) => monthOf(t) === m).length})</option>`).join("")}</select>
     <input type="search" id="trackerSearch" placeholder="Search applications…" value="${esc(S.ui.trackerSearch || "")}" style="max-width:220px">
@@ -3643,6 +3668,7 @@ view("tracker", "Tracker", (main) => {
   ${body}`;
 
   $("#addApp").addEventListener("click", () => editApplication());
+  $("#addRole").addEventListener("click", () => editApplication(null, { status: "working", startAt: today(), appliedAt: "", followUpAt: "" }));
   $("#trackerSearch")?.addEventListener("input", debounce((e) => {
     S.ui.trackerSearch = e.target.value;
     rerender();
@@ -3660,16 +3686,29 @@ view("tracker", "Tracker", (main) => {
     renderNav();
     rerender();
   });
-  $$("[data-tm]", main).forEach((b) => b.addEventListener("click", () => { S.ui.trackerMode = b.dataset.tm; rerender(); }));
+  $$("[data-tm]", main).forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); S.ui.trackerMode = b.dataset.tm; rerender(); }));
+  $("#addRole2")?.addEventListener("click", (e) => { e.preventDefault(); $("#addRole").click(); });
   main.addEventListener("click", (e) => {
     const act = e.target.closest("[data-tact]");
     if (act) { e.stopPropagation(); if (act.dataset.tact === "fudone") { const x = S.tracker.items.find((y) => y.id === act.dataset.id); if (x) { x.followUpDone = true; save("tracker"); renderNav(); rerender(); } return; } return act.dataset.tact === "delete" ? deleteApp(act.dataset.id) : archiveApp(act.dataset.id, !all.find((x) => x.id === act.dataset.id)?.archived); }
+    const ra = e.target.closest("[data-role]");
+    if (ra) {
+      e.stopPropagation();
+      const x = S.tracker.items.find((y) => y.id === ra.dataset.id);
+      if (!x) return;
+      if (ra.dataset.role === "edit") return editApplication(x);
+      const to = ra.dataset.role === "start" ? "working" : "ended";
+      x.status = to; (x.history ||= []).push({ status: to, at: new Date().toISOString() });
+      if (to === "working") x.startAt = x.startAt && x.startAt <= today() ? x.startAt : today(); else x.endAt = x.endAt || today();
+      save("tracker"); toast(to === "working" ? "Marked as started" : "Marked as ended. It moved to Closed on the board."); rerender();
+      return;
+    }
     const a = e.target.closest("[data-app]");
     if (a) editApplication(S.tracker.items.find((x) => x.id === a.dataset.app));
   });
   main.addEventListener("keydown", (e) => { const a = e.target.closest("[data-app]"); if (a && e.key === "Enter" && e.target === a) editApplication(S.tracker.items.find((x) => x.id === a.dataset.app)); });
   $("#csvBtn").addEventListener("click", () => {
-    const cols = ["company", "role", "status", "month", "type", "salary", "appliedAt", "followUpAt", "archived", "url", "contacts", "notes"];
+    const cols = ["company", "role", "status", "month", "type", "salary", "appliedAt", "startAt", "endAt", "followUpAt", "archived", "url", "contacts", "notes"];
     const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     download(`applications-${today()}.csv`, [cols.join(","), ...all.map((t) => cols.map((c) => q(c === "month" ? monthOf(t) : c === "archived" ? (t.archived ? "yes" : "") : t[c])).join(","))].join("\n"), "text/csv");
   });
