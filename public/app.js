@@ -3967,10 +3967,11 @@ view("settings", "Settings", async (main) => {
     try { loc = await api("GET", "/api/data-location"); } catch (e) { box.innerHTML = errorHTML(e); return; }
     box.innerHTML = `<p class="small" style="margin-top:0">Everything you enter (profile, resumes, tracker, letters, keys) is saved in this folder:</p>
       <div class="out-block mono small" style="margin-bottom:12px">${esc(loc.dir)}</div>
+      ${loc.migratedFrom && loc.isDefault ? `<div class="notice info" style="margin-bottom:12px"><div class="grow small">Your existing data was copied here from <span class="mono">${esc(loc.migratedFrom)}</span>. The old copy is still there and no longer used; delete that folder once you've checked everything looks right.</div></div>` : ""}
       ${loc.pinnedByEnv ? `<p class="small muted">This location is fixed by the CC_DATA_DIR setting, so it can't be changed here.</p>` : `
       <div class="field"><label>Move it to <span class="hint">full path of an empty folder, e.g. D:\\CareerCopilotData. Your files are copied, checked, then removed from the old place.</span></label>
         <div class="row" style="flex-wrap:nowrap"><input type="text" id="dataNew" placeholder="D:\\CareerCopilotData"><button type="button" class="btn primary" id="dataMove">Move</button></div></div>
-      ${loc.isDefault ? "" : `<button type="button" class="btn small ghost" id="dataReset">Move back next to the app</button>`}
+      ${loc.isDefault ? "" : `<button type="button" class="btn small ghost" id="dataReset">Move back to the default location</button>`}
       <div class="small muted" id="dataMsg" style="margin-top:8px"></div>`}`;
     const msg = $("#dataMsg");
     const go = async (mode) => {
@@ -3988,7 +3989,7 @@ view("settings", "Settings", async (main) => {
     };
     $("#dataMove")?.addEventListener("click", () => go("move"));
     $("#dataReset")?.addEventListener("click", async () => {
-      if (!confirm("Move your data back to the folder next to the app?")) return;
+      if (!confirm("Move your data back to the default location?")) return;
       try { await api("POST", "/api/data-location", { reset: true }); toast("Data moved back"); drawData(); } catch (err) { msg.textContent = err.message; msg.style.color = "var(--bad)"; }
     });
   };

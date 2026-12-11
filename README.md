@@ -213,8 +213,10 @@ posting uses it, and which line of your resume matched.
 
 ## Privacy
 
-- Everything you enter is saved as JSON in the `data/` folder: profile, resumes, letters,
-  tracker, leads, imported LinkedIn connections, settings and API keys. `data/` and `.env` are in `.gitignore`.
+- Everything you enter is saved as JSON: profile, resumes, letters, tracker, leads, imported LinkedIn
+  connections, settings and API keys. The packaged .exe keeps it in `%APPDATA%\CareerCopilot` (data from an
+  older version next to the .exe is copied there on first launch); running from source uses `data/`. Settings
+  can move it anywhere. `data/` and `.env` are in `.gitignore`.
 - **This repository is public. Never commit a resume, `data/`, `.env` or any key.** Check
   `git status` before you commit.
 - The server only listens on `127.0.0.1`, so other devices on your network can't reach it.
@@ -253,7 +255,7 @@ posting uses it, and which line of your resume matched.
 
 ```
 server.js        local HTTP server + JSON API (no framework)
-lib/store.js     JSON file store in data/, settings, .env loader
+lib/store.js     JSON file store (app-data folder, or data/ from source), settings, .env loader
 lib/files.js     PDF/DOCX/TXT parsing, DOCX export
 lib/ats.js       deterministic ATS analyzer
 lib/text.js      skill vocabulary, keyword and evidence matching, AI-tell detector
