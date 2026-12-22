@@ -795,3 +795,9 @@ table.apps tbody tr:last-child td { border-bottom: 0; }
 table.apps th:nth-child(1) { width: 31%; } table.apps th:nth-child(3) { width: 18%; }
 .app-card .followup { flex-wrap: wrap; max-width: 100%; }
 @media (max-width: 520px) { .focus-wrap { min-width: 0; } .focus-pill { max-width: 112px; text-overflow: ellipsis; } .brand { white-space: nowrap; } }
+
+/* About me & answers */
+.answer-out { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+details.qa { border-top: 1px solid var(--border); padding: 10px 0; }
+details.qa summary { cursor: pointer; display: flex; justify-content: space-between; gap: 12px; }
+details.qa textarea { margin: 8px 0; }

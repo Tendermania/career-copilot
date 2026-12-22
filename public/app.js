@@ -6,6 +6,7 @@ import { LEVELS, levelOf, passesLevel, maxLevelFromText } from "./level.js";
 import { setupApis } from "./apis.js";
 import { setupLinkedIn } from "./linkedin.js";
 import { setupInbox } from "./inbox.js";
+import { setupAnswers } from "./answers.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -98,7 +99,7 @@ const S = {
   ui: { job: ls.get("job", { title: "", company: "", location: "", type: "", salary: "", url: "", description: "" }), resumeId: null, jobsTab: "results", lastHidden: ls.get("lastHidden", null), lastSearch: ls.get("lastSearch", null) },
   pending: {}, results: {}, errors: {},
 };
-const STORE_KEYS = { profile: "profile", resumes: "resumes", tracker: "tracker", savedJobs: "saved-jobs", documents: "documents", leads: "leads" };
+const STORE_KEYS = { profile: "profile", resumes: "resumes", tracker: "tracker", savedJobs: "saved-jobs", documents: "documents", leads: "leads", answers: "answers" };
 const savers = {};
 function save(key, now = false) {
   savers[key] ||= debounce(() => api("PUT", `/api/state/${STORE_KEYS[key]}`, S[key]).catch((e) => toast(`Couldn't save: ${e.message}`, "bad")), 350);
@@ -108,14 +109,14 @@ function save(key, now = false) {
 const saveJob = debounce(() => ls.set("job", S.ui.job), 300);
 
 async function loadAll() {
-  const [status, profile, resumes, tracker, savedJobs, documents, companies, leads, targets] = await Promise.all([
+  const [status, profile, resumes, tracker, savedJobs, documents, companies, leads, targets, answers] = await Promise.all([
     api("GET", "/api/status"), api("GET", "/api/state/profile"), api("GET", "/api/state/resumes"), api("GET", "/api/state/tracker"),
-    api("GET", "/api/state/saved-jobs"), api("GET", "/api/state/documents"), api("GET", "/api/state/companies"), api("GET", "/api/state/leads"), api("GET", "/api/state/target-companies"),
+    api("GET", "/api/state/saved-jobs"), api("GET", "/api/state/documents"), api("GET", "/api/state/companies"), api("GET", "/api/state/leads"), api("GET", "/api/state/target-companies"), api("GET", "/api/state/answers"),
   ]);
   Object.assign(S, {
     status, profile: profile || {}, resumes: resumes || { activeId: null, items: [] }, tracker: tracker || { items: [] },
     savedJobs: savedJobs || { items: [] }, documents: documents || { items: [] }, companies: companies || {},
-    leads: { items: [], targets: [], dismissed: [], plan: null, ...(leads || {}) }, targets: { items: [], ...(targets || {}) },
+    leads: { items: [], targets: [], dismissed: [], plan: null, ...(leads || {}) }, targets: { items: [], ...(targets || {}) }, answers: { items: [], ...(answers || {}) },
   });
   S.leads.items ||= [];
   S.profile.focuses ||= [];
@@ -769,6 +770,7 @@ function saveDocument(type, title, data, jobRef = S.ui.job) {
 
 // ================= Router / navigation =================
 const ICONS = {
+  answers: '<path d="M4 5h16v11H9l-5 4zM8 9h8M8 12h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   inbox: '<path d="M4 13l2.500-8h11l2.500 8M4 13v6h16v-6M4 13h5l1 2.500h4l1-2.500h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   linkedin: '<rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 10.5V17M8 7.2v.1M12 17v-6.5M12 13c0-1.6 1-2.5 2.4-2.5S16.5 11.400 16.500 13v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   apis: '<path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -790,7 +792,7 @@ const ICONS = {
 };
 const VIEWS = {};
 const NAV = [
-  ["Overview", ["dashboard", "profile", "interests", "resumes"]],
+  ["Overview", ["dashboard", "profile", "answers", "interests", "resumes"]],
   ["Apply", ["evaluate", "ats", "jobs", "linkedin", "inbox", "companies", "targets"]],
   ["Reach out", ["networking", "cover", "interview"]],
   ["Manage", ["tracker", "library", "apis", "settings"]],
@@ -4289,6 +4291,7 @@ function announceTab() {
 const shared = { view, $, $$, esc, api, toast, pageHead, rerender, S, uid, save, today, trackJob, activeFocus, refreshStatus, fmtDate, dialog, ls };
 setupLinkedIn(shared);
 setupApis(shared);
+setupAnswers({ ...shared, activeResume: () => activeResume(), jobPickerHTML: (...a) => jobPickerHTML(...a), bindJobPicker: (...a) => bindJobPicker(...a), hasJob: () => hasJob(), jobForAI: () => jobForAI() });
 const inbox = setupInbox({ ...shared, renderNav: () => renderNav(), STATUS_LABEL });
 
 async function boot() {
