@@ -51,9 +51,10 @@ cd /d "%~dp0app"
 set OPEN_BROWSER=1
 echo.
 echo  Starting Career Copilot... your browser will open at http://localhost:5317
-echo  Keep this window open while you use the app. Close it to stop the app.
+echo  Closing the browser tab stops the app and closes this window.
 echo.
 "%~dp0node\node.exe" server.js
+if not errorlevel 1 exit
 echo.
 echo  Career Copilot stopped.
 pause
@@ -68,7 +69,7 @@ CAREER COPILOT - how to run it
    - If Windows shows "Windows protected your PC", click "More info" then "Run anyway".
      (It's a plain script that starts the app; it isn't signed by a publisher.)
 3. Your browser opens at http://localhost:5317. If it doesn't, open that address yourself.
-4. Keep the black window open while you use the app. Close it to stop.
+4. When you close the browser tab, the black window closes by itself a few seconds later.
 
 Nothing to install. The app runs only on this computer; nobody else can reach it.
 

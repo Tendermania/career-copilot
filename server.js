@@ -22,6 +22,7 @@ import { tasks, aiStatus, requireAi, listLocalModels } from "./lib/ai.js";
 import { COMPAT, fieldsFor, providerList } from "./lib/providers.js";
 import { SEARCH_PROVIDERS, searchOrder, searchHealth, siteDomains, withSearchChoice } from "./lib/search.js";
 import { APP_DIR, IS_SEA, embedded } from "./lib/paths.js";
+import * as desktop from "./lib/desktop.js";
 import { PRESETS, suggestFromText, toFocus } from "./lib/focus.js";
 import { searchHidden, aiToJobs, HIDDEN_SOURCES } from "./lib/hidden.js";
 
@@ -81,7 +82,7 @@ function publicSettings() {
 function saveSettings(incoming = {}) {
   const saved = read("settings", {}) || {};
   const next = { ...saved };
-  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "prospeoApiKey", "apifyApiKey", "apifyJobActor", "apifyCompanyActor", "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "serperApiKey", "searchProviders", "disabledSources", "customSites", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks", "followUpDays", "followUpReminders", "jsearchPages"];
+  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "prospeoApiKey", "apifyApiKey", "apifyJobActor", "apifyCompanyActor", "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "serperApiKey", "searchProviders", "disabledSources", "customSites", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks", "followUpDays", "followUpReminders", "jsearchPages", "openScreen", "autoQuit"];
   for (const k of allowed) {
     if (!(k in incoming)) continue;
     let v = incoming[k];
@@ -89,7 +90,7 @@ function saveSettings(incoming = {}) {
     if (SECRET_KEYS.includes(k) && typeof v === "string" && v.includes("••")) continue;
     if (k.endsWith("Boards")) v = (Array.isArray(v) ? v : String(v || "").split(/[\s,]+/)).map((x) => x.trim()).filter(Boolean);
     if (k === "useFallbacks") v = !!v;
-    if (k === "followUpReminders") v = !!v;
+    if (k === "followUpReminders" || k === "autoQuit") v = !!v;
     if (k === "followUpDays") v = Math.min(60, Math.max(1, Math.round(Number(v)) || 5));
     if (k === "jsearchPages") v = Math.min(5, Math.max(1, Math.round(Number(v)) || 1));
     // Lists: search provider order, switched-off job sources, and extra sites (one per line).
@@ -395,6 +396,10 @@ route("PUT", /^\/api\/state\/([\w-]+)$/, (req, m, body) => {
   write(k, body);
   return { ok: true };
 });
+
+route("GET", /^\/api\/screens$/, () => ({ screens: desktop.listScreens(), supported: process.platform === "win32" }));
+route("POST", /^\/api\/heartbeat$/, (req, m, body) => { desktop.ping(body); return { ok: true }; });
+route("POST", /^\/api\/bye$/, (req, m, body) => { desktop.bye(body); return { ok: true }; });
 
 route("POST", /^\/api\/parse$/, async (req, m, body) => {
   if (!body.data) throw fail(400, "Send {name, mime, data} with the file as base64.");
@@ -890,9 +895,11 @@ async function handle(req, res) {
   // Only accept browser calls from our own origin (blocks other sites poking localhost).
   const origin = req.headers.origin;
   if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin)) return send(res, 403, { error: "Cross-origin requests are not allowed." });
+  if (req.method === "GET" && url.pathname === "/api/live") return desktop.live(req, res);
   const r = routes.find((x) => x.method === req.method && x.pattern.test(url.pathname));
   if (!r) return send(res, 404, { error: `No route for ${req.method} ${url.pathname}` });
   const started = Date.now();
+  const done = req.method === "GET" || /\/(heartbeat|bye)$/.test(url.pathname) ? null : desktop.busy();
   try {
     const body = ["POST", "PUT"].includes(req.method) ? await readBody(req) : {};
     const out = await withSearchChoice(body?.webProviders, () => r.fn(req, url.pathname.match(r.pattern), body));
@@ -903,6 +910,7 @@ async function handle(req, res) {
     if (f.status >= 500) console.error(`[${req.method} ${url.pathname}]`, e);
     send(res, f.status, { error: f.error, code: f.code });
   } finally {
+    done?.();
     if (process.env.LOG) console.log(`${req.method} ${url.pathname} ${Date.now() - started}ms`);
   }
 }
@@ -925,23 +933,36 @@ function openBrowser(url) {
   }
 }
 
-const url = `http://localhost:${PORT}`;
+// Another program may already be using our port. Leave it alone and take the next free one.
+const PORTS = process.env.PORT ? [PORT] : Array.from({ length: 10 }, (_, i) => PORT + i);
+let attempt = 0;
+const urlFor = (port) => `http://localhost:${port}`;
+const isOurs = (port) => fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(2000) }).then(async (r) => r.ok && !!(await r.json()).providers, () => false).catch(() => false);
+const show = (url) => {
+  openBrowser(url);
+  if (process.env.OPEN_BROWSER === "1" || (IS_SEA && process.env.NO_OPEN !== "1")) desktop.moveWindow(settings().openScreen);
+};
+
 server.on("error", async (e) => {
   if (e.code !== "EADDRINUSE") throw e;
   // Already running (e.g. double-clicked twice)? Just open it.
-  const ours = await fetch(`http://127.0.0.1:${PORT}/api/status`).then((r) => r.ok, () => false);
-  if (ours) {
-    console.log(`Career Copilot is already running at ${url}. Opening it.`);
-    openBrowser(url);
-    process.exit(0);
+  if (await isOurs(PORTS[attempt])) {
+    console.log(`Career Copilot is already running at ${urlFor(PORTS[attempt])}. Opening it.`);
+    show(urlFor(PORTS[attempt]));
+    setTimeout(() => process.exit(0), 800);
+    return;
   }
+  if (++attempt < PORTS.length) return void server.listen(PORTS[attempt], HOST);
   console.error(`Port ${PORT} is used by another program. Close it, or start with a different PORT (e.g. PORT=5318).`);
   process.exit(1);
 });
-server.listen(PORT, HOST, () => {
+server.once("listening", () => {
+  const url = urlFor(server.address().port);
   const s = settings();
   console.log(`Career Copilot running at ${url}`);
   const a = aiStatus(s);
   console.log(a.ready ? `AI: ${a.label}, ${a.model}${a.provider === "claude" && s.useFallbacks ? " (server-side fallbacks on)" : ""}` : `AI: no ${a.label} API key yet. Add one in Settings to turn on AI features.`);
-  openBrowser(url);
+  show(url);
+  desktop.watchTabs({ enabled: () => process.env.CC_AUTOQUIT !== "0" && settings().autoQuit !== false });
 });
+server.listen(PORTS[0], HOST);

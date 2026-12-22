@@ -3999,6 +3999,10 @@ view("settings", "Settings", async (main) => {
   const theme = ls.get("theme", "system");
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}
   <form id="setForm" class="stack" autocomplete="off">
+    <div class="card"><h2>Program</h2>
+      <div class="field"><label for="openScreen">Open on</label><select name="openScreen" id="openScreen" style="max-width:380px"><option value="auto" ${(s.openScreen || "auto") === "auto" ? "selected" : ""}>Second monitor if I have one (default)</option><option value="primary" ${s.openScreen === "primary" ? "selected" : ""}>Main monitor</option>${/^\d+$/.test(s.openScreen) ? `<option value="${esc(s.openScreen)}" selected>Monitor ${esc(s.openScreen)}</option>` : ""}</select><div class="hint" id="screenHint">Used the next time the program starts.</div></div>
+      <label class="check" style="margin:0 0 6px"><input type="checkbox" name="autoQuit" ${s.autoQuit === false ? "" : "checked"}>Close the program when I close its browser tab</label>
+      <div class="hint">It quits a few seconds after the last tab closes, so you don't have to close the black window too. Reloading or opening a second tab won't close it. It never closes other programs.</div></div>
     <div class="card"><h2>Follow-up reminders</h2>
       <p class="small muted">After you mark a job as applied, a one-time "Follow up" reminder shows on it in the Tracker. Clear it and it stays cleared.</p>
       <label class="check" style="margin:0 0 12px"><input type="checkbox" name="followUpReminders" id="fuOn" ${s.followUpReminders === false ? "" : "checked"}>Show follow-up reminders</label>
@@ -4102,6 +4106,8 @@ view("settings", "Settings", async (main) => {
   const collect = () => {
     const fd = new FormData(form);
     const body = { apifyJobActor: (fd.get("apifyJobActor") || "").trim(), apifyCompanyActor: (fd.get("apifyCompanyActor") || "").trim(), aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), followUpDays: Number(fd.get("followUpDays")) || 5, followUpReminders: !!fd.get("followUpReminders"), jsearchPages: Number(fd.get("jsearchPages")) || 1, searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
+    if (fd.get("openScreen")) body.openScreen = fd.get("openScreen");
+    body.autoQuit = !!fd.get("autoQuit");
     const compat = (S.status.providers || []).filter((pv) => pv.id !== "claude");
     for (const pv of compat) { const m = fd.get(`${pv.id}Model`); if (m !== null) body[`${pv.id}Model`] = m; }
     for (const id of ["custom", "local"]) if (fd.get(`${id}BaseUrl`) !== null) body[`${id}BaseUrl`] = fd.get(`${id}BaseUrl`);
@@ -4146,6 +4152,16 @@ view("settings", "Settings", async (main) => {
     } catch (err) { out.className = "small"; out.style.color = "var(--bad)"; out.textContent = err.message; }
   };
   if (s.aiProvider === "local") loadLocalModels();
+  api("GET", "/api/screens").then((r) => {
+    const sel = $("#openScreen"), hint = $("#screenHint");
+    if (!sel) return;
+    if (!r.supported) { hint.textContent = "Choosing a monitor works on Windows. On this computer the browser decides."; return; }
+    const value = sel.value;
+    sel.innerHTML = [["auto", "Second monitor if I have one (default)"], ["primary", "Main monitor"], ...r.screens.map((x) => [String(x.n), `Monitor ${x.n}${x.primary ? " (main)" : ""} · ${x.w}×${x.h}`])].map(([v, n]) => `<option value="${v}">${esc(n)}</option>`).join("");
+    sel.value = value;
+    if (sel.value !== value) sel.value = "auto";
+    if (r.screens.length < 2) hint.textContent = "Only one monitor is connected right now, so it opens there.";
+  }).catch(() => {});
   main.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("[data-addinput]")) { e.preventDefault(); main.querySelector(`[data-keysave="${e.target.dataset.addinput}"]`).click(); } });
   main.addEventListener("click", async (e) => {
     const ka = e.target.closest("[data-keyadd]");
@@ -4185,8 +4201,20 @@ function applyTheme() {
 }
 const isDark = () => document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
 
+// Tells the program this tab is open, so it can close itself once the last one is closed.
+function announceTab() {
+  const id = uid();
+  const beat = () => fetch("/api/heartbeat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }), keepalive: true }).catch(() => {});
+  beat();
+  setInterval(beat, 10000);
+  if (window.EventSource) new EventSource("/api/live");
+  window.addEventListener("pageshow", beat);
+  window.addEventListener("pagehide", () => navigator.sendBeacon?.("/api/bye", new Blob([JSON.stringify({ id })], { type: "application/json" })));
+}
+
 async function boot() {
   applyTheme();
+  announceTab();
   $("#themeBtn").addEventListener("click", () => { ls.set("theme", isDark() ? "light" : "dark"); applyTheme(); });
   if (ls.get("navHidden", false)) document.body.classList.add("nav-hidden");
   $("#menuBtn").addEventListener("click", () => {
