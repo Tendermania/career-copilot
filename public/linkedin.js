@@ -84,7 +84,7 @@ export function setupLinkedIn({ view, $, $$, esc, api, toast, pageHead, rerender
       if (b.dataset.lead != null) return addContact(r.list[Number(b.dataset.lead)]);
       const j = r.list[Number(b.dataset.save ?? b.dataset.applied)];
       const status = b.dataset.save != null ? "saved" : "applied";
-      trackJob({ ...j, id: `li:${j.url || `${j.company}|${j.title}`}`, applyUrl: j.url }, status, { platform: "LinkedIn" });
+      trackJob({ ...j, id: `li:${j.url || `${j.company}|${j.title}`}`, applyUrl: j.url }, status, { platform: "LinkedIn", logo: j.logo || "" });
       b.textContent = status === "saved" ? "Saved ✓" : "Tracked ✓";
       b.disabled = true;
     });
@@ -96,7 +96,7 @@ export function setupLinkedIn({ view, $, $$, esc, api, toast, pageHead, rerender
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const hit = (...parts) => { const hay = parts.filter(Boolean).join(" ").toLowerCase(); return words.every((w) => hay.includes(w)); };
     const out = [];
-    for (const t of S.tracker.items) if (hit(t.company, t.role, t.location, t.status, t.notes, t.contacts, t.platform, t.source)) out.push({ type: "Application", title: `${t.role} · ${t.company}`, sub: t.status, hash: "#/tracker", q: t.company });
+    for (const t of S.tracker.items) if (hit(t.company, t.role, t.location, t.status, t.notes, t.contacts, t.platform, t.source)) out.push({ type: "Application", title: `${t.role} · ${t.company}`, sub: t.status, hash: "#/tracker", q: t.company || t.role });
     for (const r of S.resumes.items) if (hit(r.name, r.text)) out.push({ type: "Resume", title: r.name, sub: "", hash: "#/resumes", resume: r.id });
     for (const l of S.leads.items) if (hit(l.name, l.title, l.company, l.notes)) out.push({ type: "Contact", title: l.name, sub: [l.title, l.company].filter(Boolean).join(" at "), hash: "#/networking" });
     for (const d of S.documents?.items || []) if (hit(d.title, d.name, d.company, d.text, d.content)) out.push({ type: "Document", title: d.title || d.name || "Document", sub: d.company || "", hash: "#/library" });
@@ -115,8 +115,9 @@ export function setupLinkedIn({ view, $, $$, esc, api, toast, pageHead, rerender
     const go = (m) => {
       dlg.close();
       if (m.resume) { S.ui.resumeSel = m.resume; S.ui.resumeTab = null; }
-      if (m.q) S.ui.trackerQuery = m.q;
-      location.hash = m.hash;
+      if (m.q) { S.ui.trackerSearch = m.q; S.ui.trackerShow = "all"; S.ui.trackerMonth = ""; S.ui.trackerPlatform = ""; }
+      if (location.hash === m.hash) rerender();
+      else location.hash = m.hash;
     };
     input.addEventListener("input", () => {
       const q = input.value.trim();

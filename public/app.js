@@ -1891,7 +1891,7 @@ const leadsAt = (company) => S.leads.items.filter((l) => l.rating !== "not" && s
 function trackJob(j, status = "applied", extra = {}) {
   let t = trackedFor(j);
   if (!t) {
-    t = { id: uid(), jobId: j.id, company: j.company, role: j.title, url: j.applyUrl || j.url, location: j.location, type: j.type, salary: typeof payLine === "function" ? payLine(j) : j.salary, description: j.description, status, savedAt: today(), appliedAt: status === "applied" ? today() : "", followUpAt: status === "applied" ? dayAfter(today(), followUpDays()) : "", contacts: "", notes: "", resumeId: "", coverId: "", source: j.source || "", history: [{ status, at: new Date().toISOString() }], ...extra };
+    t = { id: uid(), jobId: j.id, company: j.company, role: j.title, url: j.applyUrl || j.url, location: j.location, type: j.type, salary: typeof payLine === "function" ? payLine(j) : j.salary, description: j.description, status, savedAt: today(), appliedAt: status === "applied" ? today() : "", followUpAt: status === "applied" ? dayAfter(today(), followUpDays()) : "", contacts: "", notes: "", resumeId: "", coverId: "", source: j.source || "", platform: AGGREGATORS.has(j.source) ? platformName(j.via) : "", logo: j.logo || "", history: [{ status, at: new Date().toISOString() }], ...extra };
     S.tracker.items.unshift(t);
   }
   // Marking applied moves a saved entry forward; it never moves an interview back.
@@ -3456,7 +3456,7 @@ function bindAutofill(dlg, f) {
   const say = (text, kind = "") => { msg.hidden = !text; msg.className = `autofill-msg small ${kind}`; msg.textContent = text; };
   const apply = (d, extra = {}) => {
     const put = (name, v) => { const el = f.elements[name]; if (el && v && v !== "Unspecified") { el.value = v; return true; } return false; };
-    const got = [put("company", d.company) && "company", put("role", d.role) && "role", put("type", d.type) && "type", put("salary", d.salary), put("source", d.source) && "where from", (["interviewing", "offer", "rejected", "ghosted"].includes(d.status) ? put("status", d.status) && "status" : false), put("appliedAt", /^\d{4}-\d{2}-\d{2}$/.test(d.appliedAt || "") && d.appliedAt <= today() ? d.appliedAt : ""), put("url", extra.url) && "link", put("description", extra.description)].filter(Boolean).length;
+    const got = [put("company", d.company) && "company", put("role", d.role) && "role", put("type", d.type) && "type", put("salary", d.salary), put("platform", d.source) && "applied on", (["interviewing", "offer", "rejected", "ghosted"].includes(d.status) ? put("status", d.status) && "status" : false), put("appliedAt", /^\d{4}-\d{2}-\d{2}$/.test(d.appliedAt || "") && d.appliedAt <= today() ? d.appliedAt : ""), put("url", extra.url) && "link", put("description", extra.description)].filter(Boolean).length;
     const loc = [d.location, d.workplace && d.workplace !== "Unspecified" && !new RegExp(d.workplace, "i").test(d.location || "") ? d.workplace : ""].filter(Boolean).join(" · ");
     if (loc && f.elements.notes && !f.elements.notes.value.includes(loc)) f.elements.notes.value = `${loc}${d.notes ? ` · ${d.notes}` : ""}${f.elements.notes.value ? `\n${f.elements.notes.value}` : ""}`;
     f.status.dispatchEvent(new Event("change"));
@@ -3563,7 +3563,7 @@ function editApplication(t = null, preset = null) {
       <div class="field" data-rolefield ${["accepted", "working", "ended"].includes(t.status) ? "" : "hidden"}><label>Start date</label><input type="date" name="startAt" value="${esc(t.startAt || "")}"></div>
       <div class="field" data-rolefield ${["working", "ended"].includes(t.status) ? "" : "hidden"}><label>End date <span class="hint">if it ended or has a set end</span></label><input type="date" name="endAt" value="${esc(t.endAt || "")}"></div>
       <div class="field"><label>Posting URL</label><input type="url" name="url" value="${esc(t.url)}"></div>
-      <div class="field"><label>Where from <span class="hint">LinkedIn, Indeed, a referral…</span></label><input type="text" name="source" list="srcList" value="${esc(t.source || "")}"><datalist id="srcList">${["LinkedIn", "Indeed", "Glassdoor", "ZipRecruiter", "Company site", "Referral", "Recruiter", "Other"].map((x) => `<option value="${x}">`).join("")}</datalist></div>
+      <div class="field"><label>Applied on <span class="hint">LinkedIn, the company site, a referral…</span></label><input type="text" name="platform" list="srcList" value="${esc(t.platform || "")}" placeholder="${esc(appPlatform(t) === "Not set" ? "Worked out from the link" : appPlatform(t))}"><datalist id="srcList">${["LinkedIn", "Indeed", "Glassdoor", "ZipRecruiter", "Company website", "Greenhouse", "Lever", "Workday", "Behance", "Email", "Referral", "Recruiter"].map((x) => `<option value="${x}">`).join("")}</datalist></div>
       <div class="field"><label>Salary / rate</label><input type="text" name="salary" value="${esc(t.salary)}"></div>
       <div class="field"><label>Resume used</label><select name="resumeId"><option value="">—</option>${S.resumes.items.map((r) => `<option value="${esc(r.id)}" ${t.resumeId === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></div>
       <div class="field"><label>Cover letter used</label><select name="coverId"><option value="">—</option>${covers.map((c) => `<option value="${esc(c.id)}" ${t.coverId === c.id ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select></div>
@@ -3663,6 +3663,31 @@ function deleteApp(id) {
   rerender();
 }
 
+// Where an application was made. A platform you set wins; otherwise it's read from the link or the job source.
+const APPLY_HOSTS = [[/linkedin\./, "LinkedIn"], [/indeed\./, "Indeed"], [/glassdoor\./, "Glassdoor"], [/ziprecruiter\./, "ZipRecruiter"], [/greenhouse\.io/, "Greenhouse"], [/lever\.co/, "Lever"], [/ashbyhq\.com/, "Ashby"], [/myworkdayjobs\.|workday\./, "Workday"], [/wellfound\.|angel\.co/, "Wellfound"], [/builtin/, "Built In"], [/behance\./, "Behance"], [/dribbble\./, "Dribbble"], [/upwork\./, "Upwork"], [/fiverr\./, "Fiverr"], [/workingnotworking\./, "Working Not Working"], [/smartrecruiters\./, "SmartRecruiters"], [/icims\./, "iCIMS"], [/jobvite\./, "Jobvite"], [/bamboohr\./, "BambooHR"], [/workable\./, "Workable"], [/monster\./, "Monster"], [/dice\.com/, "Dice"]];
+const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, "").toLowerCase(); } catch { return ""; } };
+function appPlatform(t) {
+  if (t.platform) return t.platform;
+  const host = hostOf(t.url);
+  const known = host && APPLY_HOSTS.find(([re]) => re.test(host));
+  if (known) return known[1];
+  if (t.source && !AGGREGATORS.has(t.source) && !/^(manual|autofill|web)$/i.test(t.source)) return platformName(t.source);
+  return host ? "Company website" : "Not set";
+}
+const PLATFORM_HUES = { LinkedIn: 210, Indeed: 228, Glassdoor: 150, ZipRecruiter: 110, Greenhouse: 165, Lever: 250, Ashby: 275, Workday: 30, Wellfound: 0, Behance: 220, Dribbble: 335, Upwork: 95, "Company website": 185 };
+const hueOf = (s) => [...String(s || "")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+const platformPill = (name) => `<span class="pf-pill ${name === "Not set" ? "none" : ""}" style="--hue:${PLATFORM_HUES[name] ?? hueOf(name)}">${esc(name)}</span>`;
+// The company's initial, covered by its logo when we have one (from LinkedIn, or the company's own site).
+function companyIcon(t) {
+  const own = appPlatform(t) === "Company website" ? hostOf(t.url) : "";
+  const src = /^https:\/\//.test(t.logo || "") ? t.logo : own ? `https://${own}/favicon.ico` : "";
+  return `<span class="co-icon" style="--hue:${hueOf(t.company)}">${esc(String(t.company || "?").trim().charAt(0).toUpperCase())}${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>`;
+}
+const TABLE_SORTS = {
+  company: (t) => String(t.company || "").toLowerCase(), platform: (t) => appPlatform(t).toLowerCase(), status: (t) => STATUSES.indexOf(t.status),
+  applied: (t) => t.appliedAt || t.savedAt || "", followup: (t) => (t.followUpDone || t.archived ? "9999" : t.followUpAt || "9999"),
+};
+
 view("tracker", "Tracker", (main) => {
   const all = S.tracker.items;
   const show = S.ui.trackerShow || "active";
@@ -3674,7 +3699,12 @@ view("tracker", "Tracker", (main) => {
   const shown = all.filter(inShow);
   const months = [...new Set(shown.map(monthOf))].sort().reverse();
   const scoped = shown.filter((t) => !month || monthOf(t) === month);
-  const items = tq ? scoped.filter((t) => `${t.role} ${t.company} ${t.notes} ${t.contacts} ${t.location}`.toLowerCase().includes(tq)) : scoped;
+  const platform = S.ui.trackerPlatform || "";
+  const searched = tq ? scoped.filter((t) => `${t.role} ${t.company} ${t.notes} ${t.contacts} ${t.location} ${appPlatform(t)}`.toLowerCase().includes(tq)) : scoped;
+  const platforms = Object.entries(searched.reduce((m, t) => ((m[appPlatform(t)] = (m[appPlatform(t)] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]);
+  const items = platform && platforms.some(([p]) => p === platform) ? searched.filter((t) => appPlatform(t) === platform) : searched;
+  const groupBy = S.ui.trackerGroup || ls.get("trackerGroup", "platform");
+  const sort = S.ui.trackerSort || { key: "applied", dir: -1 };
   const due = all.filter(isFollowUpDue);
   const sent = scoped.filter((t) => t.appliedAt || ["applied", "responded", "interviewing", "offer", "rejected", "ghosted", "withdrawn"].includes(t.status));
   const weekAgo = addDays(-7);
@@ -3686,17 +3716,42 @@ view("tracker", "Tracker", (main) => {
   const card = (t) => {
     const leads = leadCount(t);
     const when = [t.appliedAt && `Applied ${fmtDate(t.appliedAt)}`, S.status?.followUpReminders !== false && !isFollowUpDue(t) && t.followUpAt && !t.archived && ["applied", "interviewing", "saved"].includes(t.status) && `Follow up ${fmtDate(t.followUpAt)}`].filter(Boolean);
-    const chips = [["rejected", "ghosted", "withdrawn", "ended"].includes(t.status) && `<span class="badge st-chip st-${t.status}">${STATUS_LABEL[t.status]}</span>`, t.source && `<span class="badge platform${/linkedin/i.test(t.source) ? " li" : ""}">${esc(t.source)}</span>`, t.type && t.type !== "Unspecified" && `<span class="badge">${esc(t.type)}</span>`, leads && `<span class="badge accent">${leads} lead${leads > 1 ? "s" : ""} here</span>`].filter(Boolean);
+    const chips = [["rejected", "ghosted", "withdrawn", "ended"].includes(t.status) && `<span class="badge st-chip st-${t.status}">${STATUS_LABEL[t.status]}</span>`, platformPill(appPlatform(t)), t.type && t.type !== "Unspecified" && `<span class="badge">${esc(t.type)}</span>`, leads && `<span class="badge accent">${leads} lead${leads > 1 ? "s" : ""} here</span>`].filter(Boolean);
     return `<div class="app-card ${t.archived ? "dim" : ""}" data-app="${esc(t.id)}" tabindex="0" role="button">
-      <div class="ac-role">${esc(t.role)}</div><div class="ac-co">${esc(t.company)}</div>
-      ${chips.length ? `<div class="ac-chips">${chips.join("")}</div>` : ""}
+      <div class="ac-top">${companyIcon(t)}<div class="ac-name"><div class="ac-role">${esc(t.role)}</div><div class="ac-co">${esc(t.company)}</div></div></div>
+      <div class="ac-chips">${chips.join("")}</div>
       ${when.length ? `<div class="ac-when">${when.map((x) => `<div>${esc(x)}</div>`).join("")}</div>` : ""}
       ${isFollowUpDue(t) ? `<div class="followup" title="Reminder: it's been ${followUpDays()}+ days since you applied"><span>⏰ Follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}" aria-label="Clear this reminder for good">Clear</button></div>` : ""}
       <div class="ac-foot">${acts(t)}</div></div>`;
   };
-  const rows = (list) => list.map((t) => `<tr data-app="${esc(t.id)}" class="${t.archived ? "dim" : ""}" style="cursor:pointer"><td><b>${esc(t.role)}</b></td><td>${esc(t.company)}</td><td>${STATUS_LABEL[t.status]}${t.archived ? ' <span class="badge">archived</span>' : ""}</td><td>${fmtDate(t.appliedAt)}</td><td ${isFollowUpDue(t) ? 'style="color:var(--bad);font-weight:600"' : ""}>${t.archived ? "" : isFollowUpDue(t) ? `<span class="followup"><span>⏰ Time to follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}">Clear</button></span>` : t.followUpDone ? "" : fmtDate(t.followUpAt)}</td><td>${esc(t.type)}</td><td>${leadCount(t) || ""}</td><td class="small">${esc(resumeById(t.resumeId)?.name || "")}</td><td>${acts(t)}</td></tr>`).join("");
-  const head = `<thead><tr><th>Role</th><th>Company</th><th>Status</th><th>Applied</th><th>Follow up</th><th>Type</th><th>Leads</th><th>Resume</th><th></th></tr></thead>`;
-
+  const statusSelect = (t) => `<select class="st-select st-${t.status}" data-status="${esc(t.id)}" aria-label="Status of ${esc(t.role)} at ${esc(t.company)}">${STATUSES.map((x) => `<option value="${x}" ${x === t.status ? "selected" : ""}>${STATUS_LABEL[x]}</option>`).join("")}</select>`;
+  const followCell = (t) => (t.archived ? "" : isFollowUpDue(t) ? `<span class="followup"><span>⏰ Due</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}">Clear</button></span>` : t.followUpDone || S.status?.followUpReminders === false ? "" : fmtDate(t.followUpAt));
+  const row = (t) => {
+    const extra = [t.location, t.type !== "Unspecified" && t.type, t.salary, resumeById(t.resumeId)?.name].filter(Boolean);
+    const leads = leadCount(t);
+    return `<tr data-app="${esc(t.id)}" class="${t.archived ? "dim" : ""}" tabindex="0">
+      <td class="c-co"><div class="co-cell">${companyIcon(t)}<div><div class="co-name">${esc(t.company)}${leads ? ` <span class="badge accent">${leads} lead${leads > 1 ? "s" : ""}</span>` : ""}${t.archived ? ' <span class="badge">archived</span>' : ""}</div><div class="co-role">${esc(t.role)}</div>${extra.length ? `<div class="co-extra">${extra.map(esc).join(" · ")}</div>` : ""}</div></div></td>
+      <td data-label="Applied on">${platformPill(appPlatform(t))}</td>
+      <td data-label="Status">${statusSelect(t)}</td>
+      <td data-label="Applied" class="nowrap">${fmtDate(t.appliedAt) || '<span class="muted">Not yet</span>'}</td>
+      <td data-label="Follow up" class="nowrap">${followCell(t)}</td>
+      <td class="c-act">${/^https?:/.test(t.url || "") ? `<a class="link" href="${esc(t.url)}" target="_blank" rel="noopener" data-open>Posting ↗</a>` : ""}${acts(t)}</td></tr>`;
+  };
+  const th = (key, label) => `<th aria-sort="${sort.key === key ? (sort.dir > 0 ? "ascending" : "descending") : "none"}"><button class="th-sort" data-sort="${key}">${label}${sort.key === key ? (sort.dir > 0 ? " ↑" : " ↓") : ""}</button></th>`;
+  const sorted = (list) => [...list].sort((a, b) => { const x = TABLE_SORTS[sort.key](a), y = TABLE_SORTS[sort.key](b); return (x < y ? -1 : x > y ? 1 : 0) * sort.dir; });
+  const tableHead = `<thead><tr>${th("company", "Company and role")}${th("platform", "Applied on")}${th("status", "Status")}${th("applied", "Applied")}${th("followup", "Follow up")}<th><span class="sr-only">Actions</span></th></tr></thead>`;
+  const table = (list) => `<table class="apps">${tableHead}<tbody>${sorted(list).map(row).join("")}</tbody></table>`;
+  const grouped = (list) => {
+    if (groupBy === "none") return `<div class="card apps-card">${table(list)}</div>`;
+    const keyOf = groupBy === "status" ? (t) => t.status : appPlatform;
+    const keys = [...new Set(list.map(keyOf))].sort((a, b) => (groupBy === "status" ? STATUSES.indexOf(a) - STATUSES.indexOf(b) : list.filter((t) => keyOf(t) === b).length - list.filter((t) => keyOf(t) === a).length));
+    return keys.map((k) => {
+      const g = list.filter((t) => keyOf(t) === k);
+      const title = groupBy === "status" ? `<span class="badge st-chip st-${k}">${STATUS_LABEL[k]}</span>` : platformPill(k);
+      const replied = g.filter((t) => ["responded", "interviewing", "offer", "accepted", "working"].includes(t.status)).length;
+      return `<div class="card apps-card"><div class="apps-group">${title}<b>${g.length}</b><span class="muted small">application${g.length === 1 ? "" : "s"}${groupBy === "platform" && replied ? ` · ${replied} got a reply` : ""}</span></div>${table(g)}</div>`;
+    }).join("");
+  };
   let body;
   if (!all.length && mode !== "roles") body = `<div class="card empty">No applications yet. Add one, or press “I applied” or “Track” on any job.</div>`;
   else if (!items.length && mode !== "roles") body = `<div class="card empty">${tq ? `No applications match “${esc(S.ui.trackerSearch)}”.` : show === "archived" ? "Nothing archived yet. Archive an application to tuck it away without deleting it." : "Nothing here for this month."}</div>`;
@@ -3710,15 +3765,15 @@ view("tracker", "Tracker", (main) => {
       const chips = [[applied, "applied"], [n("responded"), "responded"], [n("interviewing"), "interviewing"], [n("offer"), "offer"], [n("rejected"), "rejected"], [n("withdrawn"), "withdrawn"], [n("accepted") + n("working"), "hired"], [n("ghosted"), "no reply"], [n("saved"), "just saved"]].filter(([c]) => c);
       return `<div class="card" style="margin-bottom:14px"><div class="card-head"><h2>${esc(monthLabel(m))}</h2><span class="spacer"></span><span class="muted small">${g.length} job${g.length === 1 ? "" : "s"}</span></div>
         <div class="chips" style="margin-bottom:10px">${chips.map(([c, l]) => `<span class="chip">${c} ${l}</span>`).join("")}</div>
-        <div class="table-wrap"><table>${head}<tbody>${rows(g)}</tbody></table></div></div>`;
+        ${table(g)}</div>`;
     }).join("");
   } else if (mode === "board") {
     const LANES = [["saved", "Saved", ["saved"]], ["applied", "Applied", ["applied"]], ["responded", "Responded", ["responded"]], ["interviewing", "Interviewing", ["interviewing"]], ["offer", "Offer", ["offer"]], ["closed", "Closed", ["rejected", "ghosted", "withdrawn", "ended"]]];
     const by = Object.fromEntries(LANES.map(([id, , sts]) => [id, items.filter((t) => sts.includes(t.status))]));
     // Lanes with cards get room to breathe; empty ones shrink to a slim column so all of them fit on screen.
-    body = `<div class="kanban" style="grid-template-columns:${LANES.map(([id]) => (by[id].length ? "minmax(190px,1.4fr)" : "minmax(140px,.7fr)")).join(" ")}">${LANES.map(([id, label]) => `<section class="lane st-${id}${by[id].length ? "" : " empty"}" aria-label="${label}"><h4><span class="dot"></span><span class="lane-name">${label}</span>${by[id].length ? `<span class="lane-count">${by[id].length}</span>` : ""}</h4>${by[id].length ? by[id].map(card).join("") : `<div class="lane-empty">Nothing yet</div>`}</section>`).join("")}</div>${roles.length ? `<p class="small muted" style="margin-top:6px">${roles.length} accepted or current role${roles.length > 1 ? "s are" : " is"} in the <a href="#" data-tm="roles">Current roles</a> tab.</p>` : ""}`;
+    body = `<div class="kanban" style="grid-template-columns:${LANES.map(([id]) => (by[id].length ? "minmax(166px,1.4fr)" : "minmax(108px,.6fr)")).join(" ")}">${LANES.map(([id, label]) => `<section class="lane st-${id}${by[id].length ? "" : " empty"}" aria-label="${label}"><h4><span class="dot"></span><span class="lane-name">${label}</span>${by[id].length ? `<span class="lane-count">${by[id].length}</span>` : ""}</h4>${by[id].length ? by[id].map(card).join("") : `<div class="lane-empty">Nothing yet</div>`}</section>`).join("")}</div>${roles.length ? `<p class="small muted" style="margin-top:6px">${roles.length} accepted or current role${roles.length > 1 ? "s are" : " is"} in the <a href="#" data-tm="roles">Current roles</a> tab.</p>` : ""}`;
   }
-  else body = `<div class="card table-wrap"><table>${head}<tbody>${rows(items)}</tbody></table></div>`;
+  else body = grouped(items);
 
   main.innerHTML = `${pageHead("Applications", "Every job you've applied to, from saved through offer. Archive what's finished, or view it month by month.", `<button class="btn" id="csvBtn">Export CSV</button><button class="btn" id="addRole">+ Add a current role</button><button class="btn primary" id="addApp">+ Add</button>`)}
   ${due.length ? `<div class="notice warn" style="margin-bottom:14px"><div class="grow"><b>${due.length} follow-up${due.length > 1 ? "s" : ""} due:</b> ${due.map((t) => esc(`${t.role} @ ${t.company}`)).join(", ")}. A short, friendly check-in is normal about a week after applying.</div></div>` : ""}
@@ -3735,7 +3790,23 @@ view("tracker", "Tracker", (main) => {
     <input type="search" id="trackerSearch" placeholder="Search applications…" value="${esc(S.ui.trackerSearch || "")}" style="max-width:220px">
     ${doneCount && show !== "archived" ? `<button class="btn small" id="archiveDone" title="Archive every application marked Rejected, Ghosted or Withdrawn">Archive ${doneCount} closed (rejected, withdrawn, no reply)</button>` : ""}
   </div>
+  ${mode !== "roles" && platforms.length ? `<div class="pf-filter" role="group" aria-label="Filter by where you applied"><button class="pf-chip" data-pf="" aria-pressed="${!platform}">All <b>${searched.length}</b></button>${platforms.map(([p, n]) => `<button class="pf-chip" data-pf="${esc(p)}" aria-pressed="${p === platform}" style="--hue:${PLATFORM_HUES[p] ?? hueOf(p)}"><i></i>${esc(p)} <b>${n}</b></button>`).join("")}
+    ${mode === "table" ? `<span class="grow"></span><label class="small muted">Group by <select id="trGroup" class="mini">${[["platform", "Platform"], ["status", "Status"], ["none", "Nothing"]].map(([v, l]) => `<option value="${v}" ${v === groupBy ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}</div>` : ""}
   ${body}`;
+
+  $$("[data-pf]", main).forEach((b) => b.addEventListener("click", () => { S.ui.trackerPlatform = b.dataset.pf; rerender(); }));
+  $$("[data-sort]", main).forEach((b) => b.addEventListener("click", () => { S.ui.trackerSort = { key: b.dataset.sort, dir: sort.key === b.dataset.sort ? -sort.dir : b.dataset.sort === "applied" ? -1 : 1 }; rerender(); }));
+  $("#trGroup")?.addEventListener("change", (e) => { S.ui.trackerGroup = e.target.value; ls.set("trackerGroup", e.target.value); rerender(); });
+  $$("[data-status]", main).forEach((el) => el.addEventListener("change", () => {
+    const x = S.tracker.items.find((y) => y.id === el.dataset.status);
+    if (!x) return;
+    x.status = el.value;
+    (x.history ||= []).push({ status: x.status, at: new Date().toISOString() });
+    if (x.status !== "saved" && !x.appliedAt) x.appliedAt = today();
+    save("tracker");
+    renderNav();
+    rerender();
+  }));
 
   $("#addApp").addEventListener("click", () => editApplication());
   $("#addRole").addEventListener("click", () => editApplication(null, { status: "working", startAt: today(), appliedAt: "", followUpAt: "" }));
@@ -3773,14 +3844,15 @@ view("tracker", "Tracker", (main) => {
       save("tracker"); toast(to === "working" ? "Marked as started" : "Marked as ended. It moved to Closed on the board."); rerender();
       return;
     }
+    if (e.target.closest("[data-status],[data-open]")) return;
     const a = e.target.closest("[data-app]");
     if (a) editApplication(S.tracker.items.find((x) => x.id === a.dataset.app));
   });
   main.addEventListener("keydown", (e) => { const a = e.target.closest("[data-app]"); if (a && e.key === "Enter" && e.target === a) editApplication(S.tracker.items.find((x) => x.id === a.dataset.app)); });
   $("#csvBtn").addEventListener("click", () => {
-    const cols = ["company", "role", "status", "month", "type", "salary", "appliedAt", "startAt", "endAt", "followUpAt", "archived", "url", "contacts", "notes"];
+    const cols = ["company", "role", "platform", "status", "month", "type", "salary", "appliedAt", "startAt", "endAt", "followUpAt", "archived", "url", "contacts", "notes"];
     const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    download(`applications-${today()}.csv`, [cols.join(","), ...all.map((t) => cols.map((c) => q(c === "month" ? monthOf(t) : c === "archived" ? (t.archived ? "yes" : "") : t[c])).join(","))].join("\n"), "text/csv");
+    download(`applications-${today()}.csv`, [cols.join(","), ...all.map((t) => cols.map((c) => q(c === "platform" ? appPlatform(t) : c === "month" ? monthOf(t) : c === "archived" ? (t.archived ? "yes" : "") : t[c])).join(","))].join("\n"), "text/csv");
   });
 });
 
