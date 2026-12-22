@@ -374,7 +374,7 @@ function pageSpec(r, template = "original") {
   const lhRaw = pg?.lineHeight;
   return {
     size: pg?.size || "Letter", wPt, hPt, margin: m,
-    fs: pg?.fontSizePt || d.fs, lh: lhRaw ? Math.max(1.05, lhRaw + 0.08) : d.lh,
+    fs: pg?.fontSizePt || d.fs, lh: lhRaw ? Math.max(1.05, lhRaw) : d.lh,
     ff: pg?.font ? fontStackClient(pg.font) : d.ff,
     before: pg?.sectionBeforePt != null ? pg.sectionBeforePt : d.before, after: pg?.headingAfterPt != null ? pg.headingAfterPt : d.after,
     nameFs: pg?.nameSizePt || d.nameFs, contactFs: pg?.contactSizePt || 0,
@@ -407,26 +407,40 @@ function liftEntryTitles(data) {
 }
 
 // One block = one unbreakable piece of the page. Spacing is padding, so block heights add up exactly.
-function resumeBlocks(r, template = "original") {
+// tight < 1 squeezes spacing (then type, slightly) so a resume that was one page stays one page.
+function resumeBlocks(r, template = "original", tight = 1) {
   const fmt = r.format || {};
   const c = r.contact || {};
   const original = template === "original";
   r = liftEntryTitles(structuredClone(r));
   const sp = pageSpec(r, template);
+  if (tight < 1) {
+    sp.lh = Math.max(1.08, sp.lh * tight);
+    sp.before *= tight * tight; sp.after *= tight * tight; sp.gap *= tight * tight;
+    const type = Math.max(0.93, 1 - (1 - tight) * 0.45);
+    sp.fs = Math.round(sp.fs * type * 100) / 100; sp.nameFs *= type; if (sp.contactFs) sp.contactFs *= type;
+    sp.margin = sp.margin.map((v) => Math.max(18, v * Math.min(1, tight + 0.08)));
+  }
+  const scale = sp.fs / (pageSpec(r, template).fs || sp.fs);
   const hcase = original ? fmt.headingCase || "UPPERCASE" : template === "modern" ? "Title Case" : "UPPERCASE";
   const bullet = original && fmt.bulletChar ? fmt.bulletChar.trim().slice(0, 2) : "•";
   const lay = layoutFrom(fmt);
   const contact = [c.location, c.phone, c.email, ...(c.links || [])].filter(Boolean).map(linkify).join(original ? esc(lay.sep.includes("|") ? "  |  " : "  ·  ") : "  ·  ");
   const blocks = [];
   const add = (h, keep = false) => blocks.push({ h, keep });
-  add(`<header class="rb rb-header" style="text-align:${sp.headerAlign};font-size:${sp.fs}pt"><h1 class="rs-name" style="font-size:${sp.nameFs}pt">${esc(c.name)}</h1>${c.headline ? `<p class="rs-headline">${esc(c.headline)}</p>` : ""}${contact ? `<p class="rs-contact"${sp.contactFs ? ` style="font-size:${sp.contactFs}pt"` : ""}>${contact}</p>` : ""}</header>`);
+  const printed = original && fmt.header ? headerLines(c, fmt.header) : "";
+  add(`<header class="rb rb-header" style="text-align:${sp.headerAlign};font-size:${sp.fs}pt"><h1 class="rs-name" style="font-size:${sp.nameFs}pt">${esc(c.name)}</h1>${c.headline ? `<p class="rs-headline">${esc(c.headline)}</p>` : ""}${printed ? printed.map((h) => `<p class="rs-contact rs-printed"${sp.contactFs ? ` style="font-size:${sp.contactFs}pt"` : ""}>${h}</p>`).join("") : contact ? `<p class="rs-contact"${sp.contactFs ? ` style="font-size:${sp.contactFs}pt"` : ""}>${contact}</p>` : ""}</header>`);
   for (const s of r.sections || []) {
     const L = s.layout || null;
     add(`<div class="rb rb-h" style="padding-top:${sp.before}pt;padding-bottom:${sp.after}pt"><h2 class="rs-heading${sp.rule ? "" : " no-rule"}${sp.headBold ? "" : " plain"}">${esc(applyCase(s.heading, hcase))}</h2></div>`, true);
     if (s.text) for (const para of String(s.text).split(/\n+/)) add(`<p class="rb rs-text">${esc(para)}</p>`);
     const items = s.items || [];
     if (L?.mode === "inline" && items.length && items.every((it) => it.title && !it.bullets?.length && !it.organization && !it.dates)) {
-      add(`<p class="rb rs-inline">${inlineList(items.map((it) => it.title), L.sep)}</p>`);
+      // Keep the original's line breaks when the list still has the same number of entries.
+      const titles = items.map((it) => it.title);
+      const rows = original && L.lineBreaks?.length > 1 && L.lineBreaks.reduce((a, b) => a + b, 0) === titles.length ? L.lineBreaks : [titles.length];
+      let at = 0;
+      add(`<p class="rb rs-inline">${rows.map((n) => inlineList(titles.slice(at, (at += n)), L.sep)).join("<br>")}</p>`);
       continue;
     }
     items.forEach((it, idx) => {
@@ -464,29 +478,52 @@ function resumeBlocks(r, template = "original") {
         right = [it.location, it.dates].filter(Boolean).map(esc).join(" · ");
       }
       const hasMore = !!(sub || below || it.details || it.bullets?.length);
-      if (left || right) add(`<div class="rb rs-line" style="padding-top:${gap}pt"><span>${left}</span><span class="rs-right">${right}</span></div>`, hasMore);
-      if (sub) add(`<div class="rb rs-sub"><i>${sub}</i></div>`, !!(below || it.details || it.bullets?.length));
+      const size = (pt) => (original && pt ? ` style="font-size:${Math.round(pt * scale * 100) / 100}pt"` : "");
+      if (original && L?.dateItalic && right) right = `<i>${right}</i>`;
+      if (original && L?.titleSizePt && left) left = `<span${size(L.titleSizePt)}>${left}</span>`;
+      if (left || right) add(`<div class="rb rs-line" style="padding-top:${gap}pt"><span>${left}</span><span class="rs-right"${size(L?.dateSizePt)}>${right}</span></div>`, hasMore);
+      if (sub) add(`<div class="rb rs-sub"${size(L?.subSizePt)}><i>${sub}</i></div>`, !!(below || it.details || it.bullets?.length));
       if (below) add(`<div class="rb rs-dateline">${below}</div>`, !!(it.details || it.bullets?.length));
       if (it.details) add(`<p class="rb rs-details">${esc(it.details)}</p>`, !!it.bullets?.length);
-      (it.bullets || []).forEach((b, bi) => add(`<ul class="rb rs-bullets"><li style="padding-top:${bi ? 1 : 2}pt">${esc(b)}</li></ul>`));
+      (it.bullets || []).forEach((b, bi) => add(`<ul class="rb rs-bullets"><li style="padding-top:${original && fmt.page ? 0 : bi ? 1 : 2}pt">${esc(b)}</li></ul>`));
     });
   }
   const css = `--bullet:'${bullet.replace(/'/g, "")} ';--fs:${sp.fs}pt;--lh:${sp.lh};--ff:${sp.ff.replace(/"/g, "'")}`;
   return { blocks, css, sp };
 }
 
-// Borderless: one continuous sheet. Used for print too.
-function renderResume(r, template = "original") {
-  if (!r) return "";
-  const { blocks, css } = resumeBlocks(r, template);
-  return `<article class="paper tpl-${template}" style="${css}">${blocks.map((b) => b.h).join("")}</article>`;
+// The contact details in the order and with the words the original file printed.
+function headerLines(c, header) {
+  const links = (c.links || []).filter(Boolean);
+  const key = (u) => String(u).replace(/^https?:\/\/(www\.)?/i, "").toLowerCase().split("/")[0];
+  const used = new Set();
+  const a = (href, text) => `<a href="${esc(href)}">${esc(text)}</a>`;
+  const show = (k) => {
+    if (["email", "phone", "location"].includes(k)) { used.add(k); return c[k] ? (k === "email" ? linkify(c[k]) : esc(c[k])) : ""; }
+    const u = links.find((x) => !used.has(x) && key(x) === k);
+    if (!u) return "";
+    used.add(u);
+    return header.labels?.[k] ? a(/^https?:/i.test(u) ? u : `https://${u}`, header.labels[k]) : linkify(u.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, ""));
+  };
+  const sep = header.sep.trim() ? `&nbsp;${esc(header.sep.trim())} ` : "&nbsp;&nbsp; ";
+  const out = header.lines.map((keys) => keys.map(show).filter(Boolean));
+  // Anything added since the upload still shows.
+  const rest = ["location", "phone", "email"].filter((f) => c[f] && !used.has(f)).map(show).concat(links.filter((u) => !used.has(u)).map((u) => linkify(u)));
+  if (rest.length) (out[out.length - 1] ||= []).push(...rest);
+  return out.filter((l) => l.length).map((l) => l.join(sep));
 }
 
-// Page view: measure every block at the real page width, then deal them onto Letter/A4 sheets.
-function paintResume(el, r, template = "original", view = "page") {
-  if (!r) { el.innerHTML = ""; return; }
-  if (view !== "page") { el.innerHTML = renderResume(r, template); return; }
-  const { blocks, css, sp } = resumeBlocks(r, template);
+// How much to squeeze so the preview has no more pages than the original file.
+function fitFor(r, template = "original") {
+  const target = template === "original" ? r?.format?.pages : 0;
+  if (!target) return 1;
+  for (let k = 1; k >= 0.8; k -= 0.02) if (layPages(r, template, k).pages.length <= target) return k;
+  return 1;
+}
+
+// Measure every block at the real page width, then deal them onto Letter/A4 sheets.
+function layPages(r, template, tight) {
+  const { blocks, css, sp } = resumeBlocks(r, template, tight);
   const PX = 96 / 72;
   const W = sp.wPt * PX, H = sp.hPt * PX;
   const [mt, mr, mb, ml] = sp.margin.map((v) => v * PX);
@@ -495,8 +532,7 @@ function paintResume(el, r, template = "original", view = "page") {
   probe.className = `rs-measure tpl-${template}`;
   probe.style.cssText = `${css};width:${contentW}px`;
   probe.innerHTML = blocks.map((b) => b.h).join("");
-  el.innerHTML = "";
-  el.appendChild(probe);
+  document.body.appendChild(probe);
   const hs = [...probe.children].map((n) => n.getBoundingClientRect().height);
   probe.remove();
   const pages = [[]];
@@ -516,7 +552,22 @@ function paintResume(el, r, template = "original", view = "page") {
     pages.at(-1).push(i);
     used += h;
   });
-  const lastFill = Math.min(1, used / contentH);
+  return { blocks, css, sp, pages, W, H, mt, mr, mb, ml, lastFill: Math.min(1, used / contentH) };
+}
+
+// Borderless: one continuous sheet. Used for print too.
+function renderResume(r, template = "original", tight = 1) {
+  if (!r) return "";
+  const { blocks, css } = resumeBlocks(r, template, tight);
+  return `<article class="paper tpl-${template}" style="${css}">${blocks.map((b) => b.h).join("")}</article>`;
+}
+
+// Page view: the same sheets that will print.
+function paintResume(el, r, template = "original", view = "page") {
+  if (!r) { el.innerHTML = ""; return; }
+  const tight = fitFor(r, template);
+  if (view !== "page") { el.innerHTML = renderResume(r, template, tight); return; }
+  const { blocks, css, sp, pages, W, H, mt, mr, mb, ml, lastFill } = layPages(r, template, tight);
   const avail = el.clientWidth || W;
   const zoom = Math.min(1, avail / W);
   const sheets = pages.map((idx, n) => `<div class="sheet" style="width:${W}px;height:${H}px;padding:${mt}px ${mr}px ${mb}px ${ml}px"><div class="paper-inner tpl-${template}" style="${css}">${idx.map((i) => blocks[i].h).join("")}</div><span class="sheet-no">Page ${n + 1} of ${pages.length}</span></div>`).join("");
@@ -547,10 +598,11 @@ async function exportDocx(payload, name) {
 }
 
 // Shared export bar for a structured resume.
-function resumeExportBar(id) {
+function resumeExportBar(id, fileId = "") {
   const view = S.ui.resumeView || "page";
+  const templates = [...(fileId ? ["file"] : []), "original", "classic", "modern", "compact"];
   return `<div class="row" data-export="${id}">
-    <div class="seg" role="radiogroup" aria-label="Template">${["original", "classic", "modern", "compact"].map((t, i) => `<label><input type="radio" name="tpl-${id}" value="${t}" ${i === 0 ? "checked" : ""}>${t === "original" ? "Original format" : t[0].toUpperCase() + t.slice(1)}</label>`).join("")}</div>
+    <div class="seg" role="radiogroup" aria-label="Template">${templates.map((t, i) => `<label><input type="radio" name="tpl-${id}" value="${t}" ${i === 0 ? "checked" : ""}>${t === "file" ? "Your original file" : t === "original" ? (fileId ? "Editable copy" : "Original format") : t[0].toUpperCase() + t.slice(1)}</label>`).join("")}</div>
     <div class="seg" role="radiogroup" aria-label="Preview style">${[["page", "Page view"], ["flow", "Borderless"]].map(([v, l]) => `<label><input type="radio" name="view-${id}" value="${v}" ${view === v ? "checked" : ""}>${l}</label>`).join("")}</div>
     <span class="grow"></span>
     <button class="btn small" data-act="print">Print / PDF</button>
@@ -559,13 +611,18 @@ function resumeExportBar(id) {
     <button class="btn small ghost" data-act="copy">Copy text</button>
   </div><div class="resume-preview" data-preview="${id}" style="margin-top:12px"></div>`;
 }
-function bindResumeExport(root, id, getResume) {
+function bindResumeExport(root, id, getResume, fileId = "") {
   const bar = $(`[data-export="${id}"]`, root);
   const prev = $(`[data-preview="${id}"]`, root);
   if (!bar) return;
   const tpl = () => $(`input[name="tpl-${id}"]:checked`, bar)?.value || "original";
   const view = () => $(`input[name="view-${id}"]:checked`, bar)?.value || "page";
-  const draw = () => { S.ui.resumeView = view(); paintResume(prev, getResume(), tpl(), view()); };
+  const fileUrl = `/api/resume-file/${fileId}`;
+  const draw = () => {
+    S.ui.resumeView = view();
+    if (tpl() === "file") prev.innerHTML = `<iframe class="file-preview" title="Your uploaded resume" src="${fileUrl}#view=FitH&navpanes=0"></iframe><p class="small muted">This is the exact file you uploaded. Print / PDF opens it unchanged.</p>`;
+    else paintResume(prev, getResume(), tpl(), view());
+  };
   bar.addEventListener("change", draw);
   let lastW = 0;
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
@@ -579,11 +636,13 @@ function bindResumeExport(root, id, getResume) {
     if (!act) return;
     const r = getResume();
     const base = fileSafe(`${r.contact?.name || "Resume"}-${activeFocus().roles?.[0] || "Resume"}`);
-    if (act === "print") {
-      const sp = pageSpec(r, tpl());
-      printHTML(renderResume(r, tpl()), `size: ${sp.size === "A4" ? "A4" : "letter"}; margin: ${sp.margin.map((v) => `${v}pt`).join(" ")};`);
+    if (act === "print" && tpl() === "file") window.open(fileUrl, "_blank");
+    else if (act === "print") {
+      const tight = fitFor(r, tpl());
+      const sp = resumeBlocks(r, tpl(), tight).sp;
+      printHTML(renderResume(r, tpl(), tight), `size: ${sp.size === "A4" ? "A4" : "letter"}; margin: ${sp.margin.map((v) => `${v}pt`).join(" ")};`);
     }
-    if (act === "docx") exportDocx({ kind: "resume", resume: r, template: tpl() }, `${base}.docx`);
+    if (act === "docx") exportDocx({ kind: "resume", resume: r, template: tpl() === "file" ? "original" : tpl() }, `${base}.docx`);
     if (act === "txt") download(`${base}.txt`, toText(r));
     if (act === "copy") copyText(toText(r));
   });
@@ -1012,6 +1071,9 @@ async function addResumeFromFile(file) {
     const data = await readFileAsBase64(file);
     const r = await api("POST", "/api/parse", { name: file.name, mime: file.type, data });
     const item = { id: uid(), name: file.name.replace(/\.[^.]+$/, ""), createdAt: new Date().toISOString(), text: r.text, layout: r.layout || null, meta: r.meta, structured: null, source: "upload" };
+    if (["pdf", "docx"].includes(r.meta.type)) {
+      try { await api("POST", "/api/resume-file", { id: item.id, name: file.name, data }); item.fileId = item.id; } catch (e) { toast(`Couldn't keep the original file: ${e.message}`, "bad"); }
+    }
     S.resumes.items.unshift(item);
     if (!S.resumes.activeId) S.resumes.activeId = item.id;
     S.ui.resumeSel = item.id;
@@ -1210,7 +1272,7 @@ view("resumes", "Resumes", (main) => {
         ${items.length ? `<ul class="list">${items.map((r) => `<li><div class="row"><label class="check" style="margin:0" title="Make active"><input type="radio" name="activeRes" value="${esc(r.id)}" ${r.id === S.resumes.activeId ? "checked" : ""}><span class="sr-only">Active</span></label>
           <button class="btn ghost small grow" style="justify-content:flex-start;text-align:left;white-space:normal" data-open="${esc(r.id)}"><b>${esc(r.name)}</b></button>
           ${r.id === sel?.id ? '<span class="badge accent">open</span>' : ""}</div>
-          <div class="small muted" style="padding-left:30px">${fmtDate(r.createdAt)} · ${esc(r.source === "tailored" ? `tailored${r.job?.company ? ` for ${r.job.company}` : ""}` : r.meta?.type?.toUpperCase() || "pasted")}${r.structured ? " · structured" : ""}${r.id === S.resumes.activeId ? " · <b>active</b>" : ""}</div></li>`).join("")}</ul>` : `<p class="muted">No resumes yet.</p>`}
+          <div class="small muted ver-meta">${fmtDate(r.createdAt)} · ${esc(r.source === "tailored" ? `tailored${r.job?.company ? ` for ${r.job.company}` : ""}` : r.meta?.type?.toUpperCase() || "pasted")}${r.structured ? " · structured" : ""}${r.id === S.resumes.activeId ? " · <b>active</b>" : ""}</div></li>`).join("")}</ul>` : `<p class="muted">No resumes yet.</p>`}
       </div>
     </div>
     <div class="stack">${sel ? resumeDetailHTML(sel) : `<div class="card empty">Add a resume to see it here.</div>`}</div>
@@ -1245,18 +1307,20 @@ view("resumes", "Resumes", (main) => {
 });
 
 function resumeDetailHTML(r) {
-  const tab = S.ui.resumeTab || (r.structured ? "preview" : "text");
+  const pdfFile = r.fileId && r.meta?.type === "pdf" ? r.fileId : "";
+  const tab = S.ui.resumeTab || (r.structured || pdfFile ? "preview" : "text");
   const m = r.meta || {};
   const warn = [m.hasTables && "tables", m.hasImages && "images", m.multiColumn && "multiple columns"].filter(Boolean);
   return `<div class="card"><div class="card-head"><input type="text" id="resName" value="${esc(r.name)}" aria-label="Version name" style="font-weight:700;max-width:360px"><span class="spacer"></span>
       <button class="btn small" id="resDup">Duplicate</button><button class="btn small ghost danger" id="resDel">Delete</button></div>
     <div class="row small muted" style="margin-bottom:10px">${m.type ? `<span class="badge">${esc(m.type.toUpperCase())}</span>` : ""}${m.pages ? `<span>${m.pages} page${m.pages > 1 ? "s" : ""}</span>` : ""}<span>${(r.text || "").split(/\s+/).filter(Boolean).length} words</span>
-      ${warn.length ? `<span class="badge warn">has ${warn.join(", ")}</span>` : ""}<a href="#/ats" class="small">ATS check →</a></div>
+      ${warn.length ? `<span class="badge warn">has ${warn.join(", ")}</span>` : ""}<a href="#/ats" class="small">ATS check →</a>${r.fileId ? `<a href="/api/resume-file/${r.fileId}" target="_blank" class="small">Open original file</a>` : ""}</div>
     ${(m.warnings || []).map((w) => `<div class="notice warn small" style="margin-bottom:8px">${esc(w)}</div>`).join("")}
     ${!r.structured ? `<div class="notice info" style="margin-bottom:10px"><div class="grow">To use templates, the format lock and tailoring, Claude reads this resume into sections (wording copied exactly, nothing improved).</div><button class="btn small primary" id="resStructure"><span class="ai-dot"></span>Structure it</button></div>${slotHTML("structure")}` : ""}
-    <div class="tabs" role="tablist">${[["preview", "Preview & export", !!r.structured], ["edit", "Edit", true], ["text", "Plain text", true]].filter((x) => x[2]).map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-rtab="${k}">${l}</button>`).join("")}</div>
+    <div class="tabs" role="tablist">${[["preview", "Preview & export", !!(r.structured || pdfFile)], ["edit", "Edit", true], ["text", "Plain text", true]].filter((x) => x[2]).map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-rtab="${k}">${l}</button>`).join("")}</div>
     <div id="resTab">
-      ${tab === "preview" && r.structured ? `${r.structured.format ? `<p class="small muted">Detected format: ${esc(r.structured.format.headingCase)} headings · bullet “${esc(r.structured.format.bulletChar)}” · ${esc(r.structured.format.dateStyle)} · ${esc(r.structured.format.itemLayout)}${r.structured.format.page ? "" : " · page layout not measured"} <button class="btn small ghost" id="resRestructure" title="Re-check line breaks, separators and date placement against your original, without using AI">Fix formatting</button></p>${slotHTML("structure")}` : ""}${resumeExportBar("res")}` : ""}
+      ${tab === "preview" && r.structured ? `${r.structured.format ? `<p class="small muted">Detected format: ${esc(r.structured.format.headingCase)} headings · bullet “${esc(r.structured.format.bulletChar)}” · ${esc(r.structured.format.dateStyle)} · ${esc(r.structured.format.itemLayout)}${r.structured.format.page ? "" : " · page layout not measured"} <button class="btn small ghost" id="resRestructure" title="Re-check line breaks, separators and date placement against your original, without using AI">Fix formatting</button></p>${slotHTML("structure")}` : ""}${resumeExportBar("res", pdfFile)}` : ""}
+      ${tab === "preview" && !r.structured && pdfFile ? `<iframe class="file-preview" title="Your uploaded resume" src="/api/resume-file/${pdfFile}#view=FitH&navpanes=0"></iframe>` : ""}
       ${tab === "edit" ? (r.structured ? `<div id="resEditor">${structuredEditorHTML(r.structured)}</div><p class="small muted" style="margin-top:8px">Changes save automatically.</p>` : `<div class="field"><label>Resume text</label><textarea id="resText" class="xtall">${esc(r.text)}</textarea></div>`) : ""}
       ${tab === "text" ? `<div class="row" style="margin-bottom:8px"><button class="btn small" data-copy-from="#plainText">Copy</button><button class="btn small" id="dlTxt">Download .txt</button></div><textarea id="plainText" class="xtall mono" readonly>${esc(r.structured ? toText(r.structured) : r.text)}</textarea>` : ""}
     </div></div>`;
@@ -1267,6 +1331,7 @@ function bindResumeDetail(main, r) {
   $("#resDel").addEventListener("click", () => {
     if (!confirm(`Delete “${r.name}”? This can't be undone.`)) return;
     S.resumes.items = S.resumes.items.filter((x) => x.id !== r.id);
+    if (r.fileId && !S.resumes.items.some((x) => x.fileId === r.fileId)) api("DELETE", `/api/resume-file/${r.fileId}`).catch(() => {});
     if (S.resumes.activeId === r.id) S.resumes.activeId = S.resumes.items[0]?.id || null;
     S.ui.resumeSel = null;
     save("resumes");
@@ -1298,7 +1363,7 @@ function bindResumeDetail(main, r) {
       if (JSON.stringify(x.structured.contact?.links) !== JSON.stringify(r.structured.contact?.links)) { r.structured.contact.links = x.structured.contact.links; save("resumes"); if (currentRoute().id === "resumes") rerender(); }
     }).catch(() => {});
   }
-  if (r.structured) bindResumeExport(main, "res", () => r.structured);
+  if (r.structured) bindResumeExport(main, "res", () => r.structured, r.fileId && r.meta?.type === "pdf" ? r.fileId : "");
   const ed = $("#resEditor");
   if (ed) bindStructuredEditor(ed, r.structured, () => { if (r.source === "tailored") r.text = toText(r.structured); save("resumes"); }, rerender);
   $("#resText")?.addEventListener("input", (e) => { r.text = e.target.value; save("resumes"); });
@@ -3498,7 +3563,7 @@ function editApplication(t = null, preset = null) {
       <div class="field"><label>Resume used</label><select name="resumeId"><option value="">—</option>${S.resumes.items.map((r) => `<option value="${esc(r.id)}" ${t.resumeId === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></div>
       <div class="field"><label>Cover letter used</label><select name="coverId"><option value="">—</option>${covers.map((c) => `<option value="${esc(c.id)}" ${t.coverId === c.id ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select></div>
     </div>
-    <div class="field"><label>Contacts <span class="hint">recruiter, referrer, hiring manager</span> <button type="button" class="btn small" id="findContact" style="margin-left:8px"><span class="ai-dot"></span>Find a contact</button></label><textarea name="contacts" style="min-height:60px">${esc(t.contacts)}</textarea></div>
+    <div class="field"><div class="label-row"><label>Contacts <span class="hint">recruiter, referrer, hiring manager</span></label><button type="button" class="btn small" id="findContact"><span class="ai-dot"></span>Find a contact</button></div><textarea name="contacts" style="min-height:60px">${esc(t.contacts)}</textarea></div>
     <div class="field"><label>Notes</label><textarea name="notes">${esc(t.notes)}</textarea></div>
     ${peopleAtHTML(t.company)}
     <details><summary class="small" style="cursor:pointer">Job description</summary><textarea name="description" class="tall" style="margin-top:6px">${esc(t.description)}</textarea></details>
@@ -3907,10 +3972,10 @@ function localAiHTML(pv, s, keyField) {
     <details style="margin-bottom:10px"><summary class="small" style="cursor:pointer"><b>Just installed Ollama? Do this</b></summary>
       <ol class="steps small"><li>Make sure Ollama is running (its llama icon is in your system tray). It starts a local server on its own.</li>
         <li>Download a model. Open Command Prompt or PowerShell and run <code class="mono">ollama pull llama3.1:8b</code> (about 5 GB; needs roughly 8 GB of free memory). On a weaker computer try <code class="mono">llama3.2:3b</code>, but expect weaker results.</li>
-        <li>Back here: press <b>Ollama</b> below, then <b>Test connection &amp; find models</b>, then <b>Save settings</b>.</li></ol></details>
+        <li>Back here: press <b>Ollama</b> below, and pick your model from the list.</li></ol></details>
     <div class="row" style="margin-bottom:8px"><span class="small muted">Quick fill:</span><button type="button" class="btn small" data-preset="http://localhost:11434/v1">Ollama</button><button type="button" class="btn small" data-preset="http://localhost:1234/v1">LM Studio</button><button type="button" class="btn small" data-preset="http://localhost:8080/v1">llama.cpp</button><button type="button" class="btn small" data-preset="http://localhost:1337/v1">Jan</button></div>
     <div class="field"><label>Server address</label><input type="text" name="localBaseUrl" value="${esc(s.localBaseUrl)}" placeholder="http://localhost:11434/v1"></div>
-    <div class="field"><label>Model</label><div class="row" style="flex-wrap:nowrap"><input type="text" name="localModel" value="${esc(s.localModel)}" list="localmodels" placeholder="llama3.1:8b" style="max-width:320px"><datalist id="localmodels"></datalist><button type="button" class="btn small" id="localTest">Test connection &amp; find models</button></div><div id="localStatus" class="small" style="margin-top:6px" role="status"></div></div>
+    <div class="field"><label>Model</label><div class="row" style="flex-wrap:nowrap"><select name="localModel" style="max-width:320px"><option value="${esc(s.localModel)}">${esc(s.localModel || "No model chosen yet")}</option></select><button type="button" class="btn small" id="localTest">Refresh list</button></div><div class="hint">Lists the models installed on this computer. The one you pick is used for every AI button and is saved right away.</div><div id="localStatus" class="small" style="margin-top:6px" role="status"></div></div>
     ${keyField("localApiKey", "Key <span class='hint'>only if your server asks for one</span>", "")}
     <div class="notice warn small"><div class="grow"><b>What to expect.</b> Small local models are slower and less careful than Claude. For evaluation and tailoring, use a 7B+ model (for example Llama 3.1 8B or Qwen 2.5 7B, or bigger). With <b>Ollama</b>, Career Copilot makes the model follow the exact answer format and sets the context size itself. With <b>LM Studio</b> and others, raise the model's <b>context length</b> to 16k or more.</div></div>
     <div class="notice info small"><div class="grow">Local models can't browse, so <b>Company check</b>, the <b>AI web search</b> job source and the <b>AI web hunt</b> use the search provider below, then your local model reads the results. They work with no key (DuckDuckGo).</div></div>
@@ -3993,7 +4058,7 @@ view("settings", "Settings", async (main) => {
       <textarea name="customSites" style="min-height:110px" placeholder="motionographer.com&#10;workingnotworking.com&#10;studioname.com/careers">${esc((s.customSites || []).join("\n"))}</textarea>
       <div class="hint">The AI web search and the AI web hunt look at these first, using your queries. Company boards (Greenhouse, Lever, Ashby) are listed above.</div></div>
   </div>
-    <div class="row"><button class="btn primary" type="submit">Save settings</button></div>
+    <div class="row"><button class="btn primary" type="submit">Save settings</button><span class="small muted">Changes save automatically.</span><span class="small" id="setSaved" role="status" style="color:var(--good)"></span></div>
   </form>
 
   <div class="card" style="margin-top:14px"><h2>Appearance</h2><div class="seg" role="radiogroup">${["system", "light", "dark"].map((t) => `<label><input type="radio" name="theme" value="${t}" ${theme === t ? "checked" : ""}>${t[0].toUpperCase() + t.slice(1)}</label>`).join("")}</div></div>
@@ -4034,22 +4099,53 @@ view("settings", "Settings", async (main) => {
   };
   drawData();
   const form = $("#setForm");
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
+  const collect = () => {
     const fd = new FormData(form);
     const body = { apifyJobActor: (fd.get("apifyJobActor") || "").trim(), apifyCompanyActor: (fd.get("apifyCompanyActor") || "").trim(), aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), followUpDays: Number(fd.get("followUpDays")) || 5, followUpReminders: !!fd.get("followUpReminders"), jsearchPages: Number(fd.get("jsearchPages")) || 1, searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
     const compat = (S.status.providers || []).filter((pv) => pv.id !== "claude");
     for (const pv of compat) { const m = fd.get(`${pv.id}Model`); if (m !== null) body[`${pv.id}Model`] = m; }
     for (const id of ["custom", "local"]) if (fd.get(`${id}BaseUrl`) !== null) body[`${id}BaseUrl`] = fd.get(`${id}BaseUrl`);
     for (const k of ["anthropicApiKey", ...compat.map((pv) => `${pv.id}ApiKey`), "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey", "prospeoApiKey", "apifyApiKey"]) if (fd.get(k)) body[k] = fd.get(k);
+    return body;
+  };
+  // Every change is stored the moment it's made, so nothing is lost by leaving the page without pressing a button.
+  let chain = Promise.resolve();
+  const persist = () => {
+    const body = collect();
+    chain = chain.then(async () => {
+      try {
+        const saved = await api("PUT", "/api/state/settings", body);
+        Object.assign(s, saved);
+        for (const el of $$('input[type="password"][name]', form)) if (body[el.name] && el.value === body[el.name]) { el.value = ""; el.placeholder = `Saved: ${saved[el.name]}`; }
+        await refreshStatus();
+        S.ui.searchForm = null;
+        renderNav();
+        $("#setSaved").textContent = "Saved ✓";
+      } catch (err) { toast(`Couldn't save: ${err.message}`, "bad"); }
+    });
+    return chain;
+  };
+  form.addEventListener("change", (e) => { if (e.target.name) persist(); });
+  form.addEventListener("submit", async (e) => { e.preventDefault(); await persist(); toast("Settings saved"); rerender(); });
+  // Fill the model dropdown with what's installed, keeping the saved choice selected.
+  const loadLocalModels = async () => {
+    const out = $("#localStatus");
+    if (!out || !form.localBaseUrl.value.trim()) return;
+    out.className = "small muted"; out.style.color = "";
+    out.textContent = "Looking for your local AI…";
     try {
-      await api("PUT", "/api/state/settings", body);
-      await refreshStatus();
-      S.ui.searchForm = null;
-      toast("Settings saved");
-      rerender();
-    } catch (err) { toast(err.message, "bad"); }
-  });
+      const r = await api("POST", "/api/local/models", { baseUrl: form.localBaseUrl.value, apiKey: form.localApiKey?.value || "" });
+      const saved = form.localModel.value;
+      const missing = saved && !r.models.includes(saved);
+      form.localModel.innerHTML = [...(missing ? [saved] : []), ...r.models].map((m) => `<option value="${esc(m)}">${esc(m)}${m === saved && missing ? " (not installed)" : ""}</option>`).join("") || `<option value="">No models installed</option>`;
+      form.localModel.value = saved || r.models[0] || "";
+      out.className = "small";
+      out.style.color = r.models.length && !missing ? "var(--good)" : "var(--warn)";
+      out.textContent = !r.models.length ? "Connected, but no models are installed yet. In Ollama, run: ollama pull llama3.1:8b" : missing ? `${saved} isn't installed on this server. Pick one from the list.` : `Connected. ${r.models.length} model${r.models.length > 1 ? "s" : ""} installed.`;
+      if (!saved && r.models.length) persist();
+    } catch (err) { out.className = "small"; out.style.color = "var(--bad)"; out.textContent = err.message; }
+  };
+  if (s.aiProvider === "local") loadLocalModels();
   main.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("[data-addinput]")) { e.preventDefault(); main.querySelector(`[data-keysave="${e.target.dataset.addinput}"]`).click(); } });
   main.addEventListener("click", async (e) => {
     const ka = e.target.closest("[data-keyadd]");
@@ -4067,30 +4163,17 @@ view("settings", "Settings", async (main) => {
     if (mv) {
       const row = mv.closest("[data-srow]"), dir = Number(mv.dataset.smove);
       const sib = dir < 0 ? row.previousElementSibling : row.nextElementSibling;
-      if (sib) dir < 0 ? sib.before(row) : sib.after(row);
+      if (sib) { dir < 0 ? sib.before(row) : sib.after(row); persist(); }
     }
     const preset = e.target.closest("[data-preset]");
-    if (preset) { form.localBaseUrl.value = preset.dataset.preset; $("#localStatus").textContent = ""; }
-    if (e.target.id === "localTest") {
-      const out = $("#localStatus");
-      out.className = "small muted";
-      out.textContent = "Looking for your local AI…";
-      try {
-        const r = await api("POST", "/api/local/models", { baseUrl: form.localBaseUrl.value, apiKey: form.localApiKey?.value || "" });
-        $("#localmodels").innerHTML = r.models.map((m) => `<option value="${esc(m)}">`).join("");
-        if (!r.models.length) { out.className = "small"; out.style.color = "var(--warn)"; out.textContent = "Connected, but no models are installed yet. In Ollama, run: ollama pull llama3.1:8b"; }
-        else {
-          if (!form.localModel.value || !r.models.includes(form.localModel.value)) form.localModel.value = r.models[0];
-          out.style.color = "var(--good)";
-          out.textContent = `Connected. ${r.models.length} model${r.models.length > 1 ? "s" : ""} found: ${r.models.slice(0, 6).join(", ")}${r.models.length > 6 ? "…" : ""}. Save settings to use it.`;
-        }
-      } catch (err) { out.style.color = "var(--bad)"; out.textContent = err.message; }
-    }
-    if (e.target.id === "resetBoards") { for (const k of ["greenhouse", "lever", "ashby"]) form[`${k}Boards`].value = (s.defaultBoards[k] || []).join("\n"); toast("Defaults filled in. Save to apply."); }
+    if (preset) { form.localBaseUrl.value = preset.dataset.preset; await loadLocalModels(); persist(); }
+    if (e.target.id === "localTest") await loadLocalModels();
+    if (e.target.id === "resetBoards") { for (const k of ["greenhouse", "lever", "ashby"]) form[`${k}Boards`].value = (s.defaultBoards[k] || []).join("\n"); toast("Defaults restored"); persist(); }
   });
   main.addEventListener("change", (e) => {
     if (e.target.name === "theme") { ls.set("theme", e.target.value); applyTheme(); }
     if (e.target.name === "aiProvider") $$("[data-prov]", main).forEach((el) => (el.hidden = el.dataset.prov !== e.target.value));
+    if ((e.target.name === "aiProvider" && e.target.value === "local") || e.target.name === "localBaseUrl") loadLocalModels();
   });
 });
 

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { dataLocation, moveDataDir, resetDataDir, loadDotEnv, read, write, isAllowedKey, settings, keysFor, DEFAULT_BOARDS } from "./lib/store.js";
+import { dataLocation, moveDataDir, resetDataDir, loadDotEnv, read, write, remove, isAllowedKey, settings, keysFor, DEFAULT_BOARDS } from "./lib/store.js";
 import { analyze } from "./lib/ats.js";
 import { findAiTells, findSkills, norm, AI_TELLS } from "./lib/text.js";
 import { parseConnections, referralCandidates, keepSourced, overview, buildContext, matchCompany, rankConnections, leadQuality, RELATIONSHIPS, LEAD_STATUSES } from "./lib/network.js";
@@ -96,7 +96,8 @@ function saveSettings(incoming = {}) {
     if (k === "searchProviders" || k === "disabledSources") v = (Array.isArray(v) ? v : String(v || "").split(/[\s,]+/)).map((x) => String(x).trim()).filter(Boolean);
     if (k === "customSites") v = siteDomains(Array.isArray(v) ? v : String(v || "").split(/[\n,]+/));
     if (typeof v === "string") v = v.trim();
-    if (v === "" || v == null || (Array.isArray(v) && !v.length)) delete next[k];
+    // An emptied board list stays empty; deleting it would bring the built-in boards back.
+    if (v === "" || v == null || (Array.isArray(v) && !v.length && !k.endsWith("Boards"))) delete next[k];
     else next[k] = v;
   }
   write("settings", next);
@@ -405,8 +406,31 @@ route("POST", /^\/api\/relayout$/, (req, m, body) => {
   if (!body.structured?.sections) throw fail(400, "Send {structured, text, layout?}.");
   const text = body.text || resumeToText(body.structured);
   const layout = body.layout?.sections ? body.layout : analyzeLayout(textLines(text));
-  return { structured: resolveContactLinks(reconcileLayout(body.structured, layout), body.links), layout, measured: !!body.layout?.sections };
+  return { structured: reconcileLayout(resolveContactLinks(body.structured, body.links), layout), layout, measured: !!body.layout?.sections };
 });
+
+// The uploaded file itself, kept so the original can be viewed and printed exactly as it was made.
+// Stored as resumefile-<id>.json so it moves with the data folder like everything else.
+const FILE_TYPES = { pdf: "application/pdf", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
+const fileKey = (id) => {
+  if (!/^[a-z0-9]{4,40}$/i.test(id)) throw fail(400, "Bad file id.");
+  return `resumefile-${id}`;
+};
+route("POST", /^\/api\/resume-file$/, (req, m, body) => {
+  const ext = String(body.name || "").toLowerCase().split(".").pop();
+  const data = String(body.data || "").replace(/^data:[^,]*,/, "");
+  if (!FILE_TYPES[ext] || !data) throw fail(400, "Send a PDF or DOCX file.");
+  write(fileKey(String(body.id || "")), { name: String(body.name).slice(0, 200), type: ext, data });
+  return { ok: true };
+});
+route("GET", /^\/api\/resume-file\/(\w+)$/, (req, m) => {
+  const f = read(fileKey(m[1]));
+  if (!f) throw fail(404, "That file isn't saved any more. Upload the resume again.");
+  const name = f.name.replace(/[^\w. -]+/g, "-");
+  return { __raw: Buffer.from(f.data, "base64"), headers: { "Content-Type": FILE_TYPES[f.type], "Content-Disposition": `${f.type === "pdf" ? "inline" : "attachment"}; filename="${name}"` } };
+});
+
+route("DELETE", /^\/api\/resume-file\/(\w+)$/, (req, m) => { remove(fileKey(m[1])); return { ok: true }; });
 
 route("POST", /^\/api\/ats$/, (req, m, body) => {
   let resumeText = body.resumeText;

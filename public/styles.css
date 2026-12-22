@@ -700,3 +700,10 @@ td .followup { display: inline-flex; width: auto; padding: 4px 10px; }
 
 /* tracker toolbar: tabs keep their size, the filters wrap beneath on narrow windows */
 .tabs.grow { flex: 1 1 auto; min-width: max-content; }
+
+.file-preview { width: 100%; height: min(1100px, 85vh); border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.rs-contact.rs-printed a { text-decoration: underline; }
+.label-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.label-row label { margin: 0; }
+/* The date sits under the version's name: radio (16px) + gap (10px) + the name button's own padding. */
+.ver-meta { padding-left: 37px; }
