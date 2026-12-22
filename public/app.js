@@ -3,6 +3,9 @@ import { LEVELS, levelOf, passesLevel, maxLevelFromText } from "./level.js";
 // (the local server writes to ./data); nothing here talks to third parties.
 
 // ================= Utilities =================
+import { setupApis } from "./apis.js";
+import { setupLinkedIn } from "./linkedin.js";
+
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -765,6 +768,8 @@ function saveDocument(type, title, data, jobRef = S.ui.job) {
 
 // ================= Router / navigation =================
 const ICONS = {
+  linkedin: '<rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 10.5V17M8 7.2v.1M12 17v-6.5M12 13c0-1.6 1-2.5 2.4-2.5S16.5 11.400 16.500 13v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  apis: '<path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   interests: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
   library: '<path d="M4 7l8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>',
   dashboard: '<path d="M4 13h6V4H4zm10 7h6V11h-6zM4 20h6v-4H4zm10-11h6V4h-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
@@ -784,9 +789,9 @@ const ICONS = {
 const VIEWS = {};
 const NAV = [
   ["Overview", ["dashboard", "profile", "interests", "resumes"]],
-  ["Apply", ["evaluate", "ats", "jobs", "companies", "targets"]],
+  ["Apply", ["evaluate", "ats", "jobs", "linkedin", "companies", "targets"]],
   ["Reach out", ["networking", "cover", "interview"]],
-  ["Manage", ["tracker", "library", "settings"]],
+  ["Manage", ["tracker", "library", "apis", "settings"]],
 ];
 function view(id, title, render) {
   VIEWS[id] = { id, title, render };
@@ -3986,19 +3991,14 @@ view("settings", "Settings", async (main) => {
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in the data folder (settings.json) and are never shown back in full.</span>`)}<div class="loading"><div class="spinner"></div>Loading…</div>`;
   let s;
   try { s = await api("GET", "/api/state/settings"); await refreshStatus().catch(() => {}); } catch (e) { main.innerHTML = errorHTML(e); return; }
-  const MULTI = ["rapidApiKey", "braveApiKey", "tavilyApiKey", "serperApiKey", "joobleApiKey", "findworkApiKey"];
-  const moreKeys = (k, label) => {
-    if (!MULTI.includes(k) || !s[`${k}Set`]) return "";
-    const extra = (s.extraKeys || {})[k] || [];
-    return `<div class="morekeys">${extra.length ? `<details class="keylist"><summary>${extra.length + 1} keys saved. They're used in this order; when one runs out the next is tried</summary><ul><li><code>${esc(s[k])}</code> <span class="badge">main</span></li>${extra.map((m, i) => `<li><code>${esc(m)}</code><button type="button" class="linkbtn" data-keyrm="${k}:${i}">Remove</button></li>`).join("")}</ul></details>` : ""}
-      <button type="button" class="linkbtn plain" data-keyadd="${k}">＋ Add another key</button>
-      <div class="row addkey" data-addrow="${k}" hidden><input type="password" data-addinput="${k}" autocomplete="off" placeholder="Paste another key"><button type="button" class="btn small primary" data-keysave="${k}">Add</button></div></div>`;
-  };
-  const keyField = (k, label, hint, href) => `<div class="field"><div class="keyhead"><label>${label} ${href ? `<a class="hint" href="${href}" target="_blank" rel="noopener">get one ↗</a>` : ""}</label>${s[`${k}Set`] && !s[`${k}FromEnv`] ? `<button type="button" class="linkbtn" data-clear="${k}">Remove</button>` : ""}</div>
-    <input type="password" name="${k}" autocomplete="off" placeholder="${s[`${k}Set`] ? `Saved: ${esc(s[k])}${s[`${k}FromEnv`] ? " (from .env)" : ""}` : "Not set"}">${moreKeys(k, label)}${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+  // Fields whose keys are managed (several of them, with usage) on the Connected APIs page.
+  const POOLED = /^(rapidApiKey|openwebninjaApiKey|braveApiKey|tavilyApiKey|serperApiKey|tinyfishApiKey|joobleApiKey|findworkApiKey|apifyApiKey|prospeoApiKey|anthropicApiKey|(deepseek|openai|gemini|openrouter|groq|mistral|xai|custom)ApiKey)$/;
+  const keyField = (k, label, hint, href) => `<div class="field"><div class="keyhead"><label>${label} ${href ? `<a class="hint" href="${href}" target="_blank" rel="noopener">get one ↗</a>` : ""}</label>${s[`${k}Set`] && POOLED.test(k) ? `<a class="small" href="#/apis">Manage keys</a>` : s[`${k}Set`] && !s[`${k}FromEnv`] ? `<button type="button" class="linkbtn" data-clear="${k}">Remove</button>` : ""}</div>
+    <input type="password" name="${k}" autocomplete="off" placeholder="${s[`${k}Set`] ? `Saved: ${esc(s[k])}${s[`${k}FromEnv`] ? " (from .env)" : ""}` : "Not set"}">${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
   const theme = ls.get("theme", "system");
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}
   <form id="setForm" class="stack" autocomplete="off">
+    <div class="card"><h2>Connected APIs</h2><p class="small muted" style="margin:0">Add several keys per service, see how much is used and switch between them on the <a href="#/apis">Connected APIs</a> page.</p></div>
     <div class="card"><h2>Program</h2>
       <div class="field"><label for="openScreen">Open on</label><select name="openScreen" id="openScreen" style="max-width:380px"><option value="auto" ${(s.openScreen || "auto") === "auto" ? "selected" : ""}>Second monitor if I have one (default)</option><option value="primary" ${s.openScreen === "primary" ? "selected" : ""}>Main monitor</option>${/^\d+$/.test(s.openScreen) ? `<option value="${esc(s.openScreen)}" selected>Monitor ${esc(s.openScreen)}</option>` : ""}</select><div class="hint" id="screenHint">Used the next time the program starts.</div></div>
       <label class="check" style="margin:0 0 6px"><input type="checkbox" name="autoQuit" ${s.autoQuit === false ? "" : "checked"}>Close the program when I close its browser tab</label>
@@ -4211,6 +4211,10 @@ function announceTab() {
   window.addEventListener("pageshow", beat);
   window.addEventListener("pagehide", () => navigator.sendBeacon?.("/api/bye", new Blob([JSON.stringify({ id })], { type: "application/json" })));
 }
+
+const shared = { view, $, $$, esc, api, toast, pageHead, rerender, S, uid, save, today, trackJob, activeFocus, refreshStatus, fmtDate, dialog, ls };
+setupLinkedIn(shared);
+setupApis(shared);
 
 async function boot() {
   applyTheme();

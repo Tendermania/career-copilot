@@ -23,6 +23,10 @@ import { COMPAT, fieldsFor, providerList } from "./lib/providers.js";
 import { SEARCH_PROVIDERS, searchOrder, searchHealth, siteDomains, withSearchChoice } from "./lib/search.js";
 import { APP_DIR, IS_SEA, embedded } from "./lib/paths.js";
 import * as desktop from "./lib/desktop.js";
+import { apiStatus } from "./lib/apistatus.js";
+import { runTool } from "./lib/litools.js";
+import { withKeys } from "./lib/keypool.js";
+import { SERVICES, keyList } from "./lib/services.js";
 import { PRESETS, suggestFromText, toFocus } from "./lib/focus.js";
 import { searchHidden, aiToJobs, HIDDEN_SOURCES } from "./lib/hidden.js";
 
@@ -33,7 +37,7 @@ const PORT = Number(process.env.PORT) || 5317;
 const HOST = process.env.HOST || "127.0.0.1";
 const MAX_BODY = 25 * 1024 * 1024;
 const COMPANY_TTL = 14 * 86400000;
-const SECRET_KEYS = ["anthropicApiKey", ...Object.keys(COMPAT).map((id) => fieldsFor(id).key), "prospeoApiKey", "apifyApiKey", "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey"];
+const SECRET_KEYS = ["anthropicApiKey", ...Object.keys(COMPAT).map((id) => fieldsFor(id).key), "prospeoApiKey", "apifyApiKey", "joobleApiKey", "findworkApiKey", "rapidApiKey", "openwebninjaApiKey", "tinyfishApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey"];
 
 const VERSION = "1.3.0";
 
@@ -82,7 +86,7 @@ function publicSettings() {
 function saveSettings(incoming = {}) {
   const saved = read("settings", {}) || {};
   const next = { ...saved };
-  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "prospeoApiKey", "apifyApiKey", "apifyJobActor", "apifyCompanyActor", "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "braveApiKey", "tavilyApiKey", "serperApiKey", "searchProviders", "disabledSources", "customSites", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks", "followUpDays", "followUpReminders", "jsearchPages", "openScreen", "autoQuit"];
+  const allowed = ["aiProvider", "anthropicApiKey", "model", ...Object.keys(COMPAT).flatMap((id) => Object.values(fieldsFor(id))), "prospeoApiKey", "apifyApiKey", "apifyJobActor", "apifyCompanyActor", "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "usajobsEmail", "searchProvider", "openwebninjaApiKey", "tinyfishApiKey", "braveApiKey", "tavilyApiKey", "serperApiKey", "searchProviders", "disabledSources", "customSites", "greenhouseBoards", "leverBoards", "ashbyBoards", "useFallbacks", "followUpDays", "followUpReminders", "jsearchPages", "openScreen", "autoQuit"];
   for (const k of allowed) {
     if (!(k in incoming)) continue;
     let v = incoming[k];
@@ -100,6 +104,11 @@ function saveSettings(incoming = {}) {
     // An emptied board list stays empty; deleting it would bring the built-in boards back.
     if (v === "" || v == null || (Array.isArray(v) && !v.length && !k.endsWith("Boards"))) delete next[k];
     else next[k] = v;
+    // A key typed here is the one to use from now on.
+    if (MULTI_KEY_FIELDS.includes(k) && next[k]) {
+      next.activeKeys = { ...(next.activeKeys || {}), [k]: keyId(next[k]) };
+      if (next.disabledKeys?.[k]) next.disabledKeys = { ...next.disabledKeys, [k]: next.disabledKeys[k].filter((id) => id !== keyId(v)) };
+    }
   }
   write("settings", next);
   return publicSettings();
@@ -117,7 +126,7 @@ function activeResume() {
 
 /** RapidAPI quota per saved key (from RapidAPI's own headers), plus a total for the Jobs page. */
 function usageStatus(s) {
-  const keys = keysFor(s, "rapidApiKey");
+  const keys = [...keysFor(s, "rapidApiKey"), ...keysFor(s, "openwebninjaApiKey")];
   if (!keys.length) return {};
   const per = keys.map((k, i) => ({ label: mask(k), primary: i === 0, ...usageFor(`jsearch:${keyId(k)}`) }));
   const known = per.filter((p) => p.known);
@@ -130,7 +139,7 @@ function sourcesStatus() {
   const active = {
     jooble: !!s.joobleApiKey,
     findwork: !!s.findworkApiKey,
-    jsearch: keysFor(s, "rapidApiKey").length > 0,
+    jsearch: keysFor(s, "rapidApiKey").length > 0 || keysFor(s, "openwebninjaApiKey").length > 0,
     usajobs: !!(s.usajobsKey && s.usajobsEmail),
     web: aiStatus(s).ready && aiStatus(s).webSearch,
     greenhouse: (s.greenhouseBoards || []).length > 0,
@@ -353,7 +362,7 @@ route("POST", /^\/api\/local\/models$/, async (req, m, body) => {
 });
 
 // More than one key of the same kind (for example a second RapidAPI key). They are used in order; when one runs out the next is tried.
-const MULTI_KEY_FIELDS = ["rapidApiKey", "braveApiKey", "tavilyApiKey", "serperApiKey", "joobleApiKey", "findworkApiKey"];
+const MULTI_KEY_FIELDS = SERVICES.map((x) => x.field);
 route("POST", /^\/api\/keys\/add$/, (req, m, body) => {
   const { field } = body || {};
   const value = String(body?.value || "").trim();
@@ -365,6 +374,27 @@ route("POST", /^\/api\/keys\/add$/, (req, m, body) => {
   extra[field] = [...(extra[field] || []), value];
   write("settings", { ...saved, extraKeys: extra });
   return { ok: true, count: keysFor(settings(), field).length };
+});
+// Switch to a key, turn one off and on, or remove it. Keys are named by a short id, never sent back.
+route("POST", /^\/api\/keys\/(use|toggle|delete)$/, (req, m, body) => {
+  const { field, id } = body || {};
+  if (!MULTI_KEY_FIELDS.includes(field)) throw fail(400, "Unknown key type.");
+  const saved = read("settings", {}) || {};
+  const entry = keyList(saved, field).find((k) => k.id === id);
+  if (!entry) throw fail(400, "No such key.");
+  const next = { ...saved, extraKeys: { ...(saved.extraKeys || {}) }, disabledKeys: { ...(saved.disabledKeys || {}) }, activeKeys: { ...(saved.activeKeys || {}) } };
+  const off = new Set(next.disabledKeys[field] || []);
+  if (m[1] === "use") { next.activeKeys[field] = id; off.delete(id); }
+  if (m[1] === "toggle") off.has(id) ? off.delete(id) : off.add(id);
+  if (m[1] === "delete") {
+    if (entry.fromEnv) throw fail(400, "That key comes from your .env file. Remove it there, or turn it off here.");
+    if (next[field] === entry.key) delete next[field];
+    next.extraKeys[field] = (next.extraKeys[field] || []).filter((k) => k !== entry.key);
+    off.delete(id);
+  }
+  next.disabledKeys[field] = [...off];
+  write("settings", next);
+  return { ok: true };
 });
 route("POST", /^\/api\/keys\/remove$/, (req, m, body) => {
   const { field, index } = body || {};
@@ -395,6 +425,12 @@ route("PUT", /^\/api\/state\/([\w-]+)$/, (req, m, body) => {
   if (body == null || typeof body !== "object") throw fail(400, "State must be a JSON object or array.");
   write(k, body);
   return { ok: true };
+});
+
+route("GET", /^\/api\/apis$/, async () => ({ services: await apiStatus() }));
+route("POST", /^\/api\/apis\/check$/, async () => ({ services: await apiStatus({ force: true }) }));
+route("POST", /^\/api\/linkedin\/(\w+)$/, async (req, m, body) => {
+  try { return await runTool(m[1], body); } catch (e) { throw e instanceof ApifyError ? fail(e.status, e.message, e.code) : e; }
 });
 
 route("GET", /^\/api\/screens$/, () => ({ screens: desktop.listScreens(), supported: process.platform === "win32" }));
@@ -505,7 +541,7 @@ async function loadSite(input) {
   const texts = [], errors = [];
   const readLi = async (u) => {
     const st = settings();
-    if (st.apifyApiKey) { try { return await linkedinCompany(u, { key: st.apifyApiKey, actor: st.apifyCompanyActor }); } catch { /* fall back to the public page */ } }
+    if (st.apifyApiKey) { try { return await withKeys("apifyApiKey", keysFor(st, "apifyApiKey"), (key) => linkedinCompany(u, { key, actor: st.apifyCompanyActor })); } catch { /* fall back to the public page */ } }
     return readLinkedInPage(u);
   };
   for (const [value, read] of [[web, readCompanySite], [li, readLi]]) {
@@ -776,10 +812,10 @@ route("POST", /^\/api\/jobs\/from-url$/, async (req, m, body) => {
     const url = String(body.url).trim();
     try {
       if (isLinkedInCompany(url)) {
-        const c = await linkedinCompany(url, { key: s.apifyApiKey, actor: s.apifyCompanyActor });
+        const c = await withKeys("apifyApiKey", keysFor(s, "apifyApiKey"), (key) => linkedinCompany(url, { key, actor: s.apifyCompanyActor }));
         return { data: { company: c.fields.name, role: "", location: c.fields.location, workplace: "Unspecified", type: "Unspecified", salary: "", status: "applied", appliedAt: "", source: "LinkedIn", notes: c.fields.tagline || "" }, url, via: "apify", description: c.text.slice(0, 12000) };
       }
-      const r = await linkedinJob(url, { key: s.apifyApiKey, actor: s.apifyJobActor });
+      const r = await withKeys("apifyApiKey", keysFor(s, "apifyApiKey"), (key) => linkedinJob(url, { key, actor: s.apifyJobActor }));
       return { ...r, via: "apify" };
     } catch (e) { throw e instanceof ApifyError ? fail(e.status, e.message, e.code) : e; }
   }
@@ -815,10 +851,13 @@ route("POST", /^\/api\/contacts\/plan$/, async (req, m, body) => {
   return { tiers, via, hasKey: !!settings().prospeoApiKey };
 });
 route("POST", /^\/api\/contacts\/search$/, async (req, m, body) => {
-  try { return await findPeople({ company: body.company, website: body.website, titles: body.titles || [], seniority: body.seniority || [] }, settings().prospeoApiKey); } catch (e) { throw prospeoFail(e); }
+  const keys = keysFor(settings(), "prospeoApiKey");
+  const run = (key) => findPeople({ company: body.company, website: body.website, titles: body.titles || [], seniority: body.seniority || [] }, key);
+  try { return await (keys.length ? withKeys("prospeoApiKey", keys, run) : run("")); } catch (e) { throw prospeoFail(e); }
 });
 route("POST", /^\/api\/contacts\/email$/, async (req, m, body) => {
-  try { return await revealEmail(body.personId, settings().prospeoApiKey); } catch (e) { throw prospeoFail(e); }
+  const keys = keysFor(settings(), "prospeoApiKey");
+  try { return await (keys.length ? withKeys("prospeoApiKey", keys, (key) => revealEmail(body.personId, key)) : revealEmail(body.personId, "")); } catch (e) { throw prospeoFail(e); }
 });
 
 // Where the data folder is, and moving it.
