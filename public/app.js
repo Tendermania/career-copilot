@@ -3,6 +3,11 @@ import { LEVELS, levelOf, passesLevel, maxLevelFromText } from "./level.js";
 // (the local server writes to ./data); nothing here talks to third parties.
 
 // ================= Utilities =================
+import { setupApis } from "./apis.js";
+import { setupLinkedIn } from "./linkedin.js";
+import { setupInbox } from "./inbox.js";
+import { setupAnswers } from "./answers.js";
+
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -94,7 +99,7 @@ const S = {
   ui: { job: ls.get("job", { title: "", company: "", location: "", type: "", salary: "", url: "", description: "" }), resumeId: null, jobsTab: "results", lastHidden: ls.get("lastHidden", null), lastSearch: ls.get("lastSearch", null) },
   pending: {}, results: {}, errors: {},
 };
-const STORE_KEYS = { profile: "profile", resumes: "resumes", tracker: "tracker", savedJobs: "saved-jobs", documents: "documents", leads: "leads" };
+const STORE_KEYS = { profile: "profile", resumes: "resumes", tracker: "tracker", savedJobs: "saved-jobs", documents: "documents", leads: "leads", answers: "answers" };
 const savers = {};
 function save(key, now = false) {
   savers[key] ||= debounce(() => api("PUT", `/api/state/${STORE_KEYS[key]}`, S[key]).catch((e) => toast(`Couldn't save: ${e.message}`, "bad")), 350);
@@ -104,14 +109,14 @@ function save(key, now = false) {
 const saveJob = debounce(() => ls.set("job", S.ui.job), 300);
 
 async function loadAll() {
-  const [status, profile, resumes, tracker, savedJobs, documents, companies, leads, targets] = await Promise.all([
+  const [status, profile, resumes, tracker, savedJobs, documents, companies, leads, targets, answers] = await Promise.all([
     api("GET", "/api/status"), api("GET", "/api/state/profile"), api("GET", "/api/state/resumes"), api("GET", "/api/state/tracker"),
-    api("GET", "/api/state/saved-jobs"), api("GET", "/api/state/documents"), api("GET", "/api/state/companies"), api("GET", "/api/state/leads"), api("GET", "/api/state/target-companies"),
+    api("GET", "/api/state/saved-jobs"), api("GET", "/api/state/documents"), api("GET", "/api/state/companies"), api("GET", "/api/state/leads"), api("GET", "/api/state/target-companies"), api("GET", "/api/state/answers"),
   ]);
   Object.assign(S, {
     status, profile: profile || {}, resumes: resumes || { activeId: null, items: [] }, tracker: tracker || { items: [] },
     savedJobs: savedJobs || { items: [] }, documents: documents || { items: [] }, companies: companies || {},
-    leads: { items: [], targets: [], dismissed: [], plan: null, ...(leads || {}) }, targets: { items: [], ...(targets || {}) },
+    leads: { items: [], targets: [], dismissed: [], plan: null, ...(leads || {}) }, targets: { items: [], ...(targets || {}) }, answers: { items: [], ...(answers || {}) },
   });
   S.leads.items ||= [];
   S.profile.focuses ||= [];
@@ -374,7 +379,7 @@ function pageSpec(r, template = "original") {
   const lhRaw = pg?.lineHeight;
   return {
     size: pg?.size || "Letter", wPt, hPt, margin: m,
-    fs: pg?.fontSizePt || d.fs, lh: lhRaw ? Math.max(1.05, lhRaw + 0.08) : d.lh,
+    fs: pg?.fontSizePt || d.fs, lh: lhRaw ? Math.max(1.05, lhRaw) : d.lh,
     ff: pg?.font ? fontStackClient(pg.font) : d.ff,
     before: pg?.sectionBeforePt != null ? pg.sectionBeforePt : d.before, after: pg?.headingAfterPt != null ? pg.headingAfterPt : d.after,
     nameFs: pg?.nameSizePt || d.nameFs, contactFs: pg?.contactSizePt || 0,
@@ -407,26 +412,40 @@ function liftEntryTitles(data) {
 }
 
 // One block = one unbreakable piece of the page. Spacing is padding, so block heights add up exactly.
-function resumeBlocks(r, template = "original") {
+// tight < 1 squeezes spacing (then type, slightly) so a resume that was one page stays one page.
+function resumeBlocks(r, template = "original", tight = 1) {
   const fmt = r.format || {};
   const c = r.contact || {};
   const original = template === "original";
   r = liftEntryTitles(structuredClone(r));
   const sp = pageSpec(r, template);
+  if (tight < 1) {
+    sp.lh = Math.max(1.08, sp.lh * tight);
+    sp.before *= tight * tight; sp.after *= tight * tight; sp.gap *= tight * tight;
+    const type = Math.max(0.93, 1 - (1 - tight) * 0.45);
+    sp.fs = Math.round(sp.fs * type * 100) / 100; sp.nameFs *= type; if (sp.contactFs) sp.contactFs *= type;
+    sp.margin = sp.margin.map((v) => Math.max(18, v * Math.min(1, tight + 0.08)));
+  }
+  const scale = sp.fs / (pageSpec(r, template).fs || sp.fs);
   const hcase = original ? fmt.headingCase || "UPPERCASE" : template === "modern" ? "Title Case" : "UPPERCASE";
   const bullet = original && fmt.bulletChar ? fmt.bulletChar.trim().slice(0, 2) : "•";
   const lay = layoutFrom(fmt);
   const contact = [c.location, c.phone, c.email, ...(c.links || [])].filter(Boolean).map(linkify).join(original ? esc(lay.sep.includes("|") ? "  |  " : "  ·  ") : "  ·  ");
   const blocks = [];
   const add = (h, keep = false) => blocks.push({ h, keep });
-  add(`<header class="rb rb-header" style="text-align:${sp.headerAlign};font-size:${sp.fs}pt"><h1 class="rs-name" style="font-size:${sp.nameFs}pt">${esc(c.name)}</h1>${c.headline ? `<p class="rs-headline">${esc(c.headline)}</p>` : ""}${contact ? `<p class="rs-contact"${sp.contactFs ? ` style="font-size:${sp.contactFs}pt"` : ""}>${contact}</p>` : ""}</header>`);
+  const printed = original && fmt.header ? headerLines(c, fmt.header) : "";
+  add(`<header class="rb rb-header" style="text-align:${sp.headerAlign};font-size:${sp.fs}pt"><h1 class="rs-name" style="font-size:${sp.nameFs}pt">${esc(c.name)}</h1>${c.headline ? `<p class="rs-headline">${esc(c.headline)}</p>` : ""}${printed ? printed.map((h) => `<p class="rs-contact rs-printed"${sp.contactFs ? ` style="font-size:${sp.contactFs}pt"` : ""}>${h}</p>`).join("") : contact ? `<p class="rs-contact"${sp.contactFs ? ` style="font-size:${sp.contactFs}pt"` : ""}>${contact}</p>` : ""}</header>`);
   for (const s of r.sections || []) {
     const L = s.layout || null;
     add(`<div class="rb rb-h" style="padding-top:${sp.before}pt;padding-bottom:${sp.after}pt"><h2 class="rs-heading${sp.rule ? "" : " no-rule"}${sp.headBold ? "" : " plain"}">${esc(applyCase(s.heading, hcase))}</h2></div>`, true);
     if (s.text) for (const para of String(s.text).split(/\n+/)) add(`<p class="rb rs-text">${esc(para)}</p>`);
     const items = s.items || [];
     if (L?.mode === "inline" && items.length && items.every((it) => it.title && !it.bullets?.length && !it.organization && !it.dates)) {
-      add(`<p class="rb rs-inline">${inlineList(items.map((it) => it.title), L.sep)}</p>`);
+      // Keep the original's line breaks when the list still has the same number of entries.
+      const titles = items.map((it) => it.title);
+      const rows = original && L.lineBreaks?.length > 1 && L.lineBreaks.reduce((a, b) => a + b, 0) === titles.length ? L.lineBreaks : [titles.length];
+      let at = 0;
+      add(`<p class="rb rs-inline">${rows.map((n) => inlineList(titles.slice(at, (at += n)), L.sep)).join("<br>")}</p>`);
       continue;
     }
     items.forEach((it, idx) => {
@@ -464,29 +483,52 @@ function resumeBlocks(r, template = "original") {
         right = [it.location, it.dates].filter(Boolean).map(esc).join(" · ");
       }
       const hasMore = !!(sub || below || it.details || it.bullets?.length);
-      if (left || right) add(`<div class="rb rs-line" style="padding-top:${gap}pt"><span>${left}</span><span class="rs-right">${right}</span></div>`, hasMore);
-      if (sub) add(`<div class="rb rs-sub"><i>${sub}</i></div>`, !!(below || it.details || it.bullets?.length));
+      const size = (pt) => (original && pt ? ` style="font-size:${Math.round(pt * scale * 100) / 100}pt"` : "");
+      if (original && L?.dateItalic && right) right = `<i>${right}</i>`;
+      if (original && L?.titleSizePt && left) left = `<span${size(L.titleSizePt)}>${left}</span>`;
+      if (left || right) add(`<div class="rb rs-line" style="padding-top:${gap}pt"><span>${left}</span><span class="rs-right"${size(L?.dateSizePt)}>${right}</span></div>`, hasMore);
+      if (sub) add(`<div class="rb rs-sub"${size(L?.subSizePt)}><i>${sub}</i></div>`, !!(below || it.details || it.bullets?.length));
       if (below) add(`<div class="rb rs-dateline">${below}</div>`, !!(it.details || it.bullets?.length));
       if (it.details) add(`<p class="rb rs-details">${esc(it.details)}</p>`, !!it.bullets?.length);
-      (it.bullets || []).forEach((b, bi) => add(`<ul class="rb rs-bullets"><li style="padding-top:${bi ? 1 : 2}pt">${esc(b)}</li></ul>`));
+      (it.bullets || []).forEach((b, bi) => add(`<ul class="rb rs-bullets"><li style="padding-top:${original && fmt.page ? 0 : bi ? 1 : 2}pt">${esc(b)}</li></ul>`));
     });
   }
   const css = `--bullet:'${bullet.replace(/'/g, "")} ';--fs:${sp.fs}pt;--lh:${sp.lh};--ff:${sp.ff.replace(/"/g, "'")}`;
   return { blocks, css, sp };
 }
 
-// Borderless: one continuous sheet. Used for print too.
-function renderResume(r, template = "original") {
-  if (!r) return "";
-  const { blocks, css } = resumeBlocks(r, template);
-  return `<article class="paper tpl-${template}" style="${css}">${blocks.map((b) => b.h).join("")}</article>`;
+// The contact details in the order and with the words the original file printed.
+function headerLines(c, header) {
+  const links = (c.links || []).filter(Boolean);
+  const key = (u) => String(u).replace(/^https?:\/\/(www\.)?/i, "").toLowerCase().split("/")[0];
+  const used = new Set();
+  const a = (href, text) => `<a href="${esc(href)}">${esc(text)}</a>`;
+  const show = (k) => {
+    if (["email", "phone", "location"].includes(k)) { used.add(k); return c[k] ? (k === "email" ? linkify(c[k]) : esc(c[k])) : ""; }
+    const u = links.find((x) => !used.has(x) && key(x) === k);
+    if (!u) return "";
+    used.add(u);
+    return header.labels?.[k] ? a(/^https?:/i.test(u) ? u : `https://${u}`, header.labels[k]) : linkify(u.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, ""));
+  };
+  const sep = header.sep.trim() ? `&nbsp;${esc(header.sep.trim())} ` : "&nbsp;&nbsp; ";
+  const out = header.lines.map((keys) => keys.map(show).filter(Boolean));
+  // Anything added since the upload still shows.
+  const rest = ["location", "phone", "email"].filter((f) => c[f] && !used.has(f)).map(show).concat(links.filter((u) => !used.has(u)).map((u) => linkify(u)));
+  if (rest.length) (out[out.length - 1] ||= []).push(...rest);
+  return out.filter((l) => l.length).map((l) => l.join(sep));
 }
 
-// Page view: measure every block at the real page width, then deal them onto Letter/A4 sheets.
-function paintResume(el, r, template = "original", view = "page") {
-  if (!r) { el.innerHTML = ""; return; }
-  if (view !== "page") { el.innerHTML = renderResume(r, template); return; }
-  const { blocks, css, sp } = resumeBlocks(r, template);
+// How much to squeeze so the preview has no more pages than the original file.
+function fitFor(r, template = "original") {
+  const target = template === "original" ? r?.format?.pages : 0;
+  if (!target) return 1;
+  for (let k = 1; k >= 0.8; k -= 0.02) if (layPages(r, template, k).pages.length <= target) return k;
+  return 1;
+}
+
+// Measure every block at the real page width, then deal them onto Letter/A4 sheets.
+function layPages(r, template, tight) {
+  const { blocks, css, sp } = resumeBlocks(r, template, tight);
   const PX = 96 / 72;
   const W = sp.wPt * PX, H = sp.hPt * PX;
   const [mt, mr, mb, ml] = sp.margin.map((v) => v * PX);
@@ -495,8 +537,7 @@ function paintResume(el, r, template = "original", view = "page") {
   probe.className = `rs-measure tpl-${template}`;
   probe.style.cssText = `${css};width:${contentW}px`;
   probe.innerHTML = blocks.map((b) => b.h).join("");
-  el.innerHTML = "";
-  el.appendChild(probe);
+  document.body.appendChild(probe);
   const hs = [...probe.children].map((n) => n.getBoundingClientRect().height);
   probe.remove();
   const pages = [[]];
@@ -516,7 +557,22 @@ function paintResume(el, r, template = "original", view = "page") {
     pages.at(-1).push(i);
     used += h;
   });
-  const lastFill = Math.min(1, used / contentH);
+  return { blocks, css, sp, pages, W, H, mt, mr, mb, ml, lastFill: Math.min(1, used / contentH) };
+}
+
+// Borderless: one continuous sheet. Used for print too.
+function renderResume(r, template = "original", tight = 1) {
+  if (!r) return "";
+  const { blocks, css } = resumeBlocks(r, template, tight);
+  return `<article class="paper tpl-${template}" style="${css}">${blocks.map((b) => b.h).join("")}</article>`;
+}
+
+// Page view: the same sheets that will print.
+function paintResume(el, r, template = "original", view = "page") {
+  if (!r) { el.innerHTML = ""; return; }
+  const tight = fitFor(r, template);
+  if (view !== "page") { el.innerHTML = renderResume(r, template, tight); return; }
+  const { blocks, css, sp, pages, W, H, mt, mr, mb, ml, lastFill } = layPages(r, template, tight);
   const avail = el.clientWidth || W;
   const zoom = Math.min(1, avail / W);
   const sheets = pages.map((idx, n) => `<div class="sheet" style="width:${W}px;height:${H}px;padding:${mt}px ${mr}px ${mb}px ${ml}px"><div class="paper-inner tpl-${template}" style="${css}">${idx.map((i) => blocks[i].h).join("")}</div><span class="sheet-no">Page ${n + 1} of ${pages.length}</span></div>`).join("");
@@ -547,10 +603,11 @@ async function exportDocx(payload, name) {
 }
 
 // Shared export bar for a structured resume.
-function resumeExportBar(id) {
+function resumeExportBar(id, fileId = "") {
   const view = S.ui.resumeView || "page";
+  const templates = [...(fileId ? ["file"] : []), "original", "classic", "modern", "compact"];
   return `<div class="row" data-export="${id}">
-    <div class="seg" role="radiogroup" aria-label="Template">${["original", "classic", "modern", "compact"].map((t, i) => `<label><input type="radio" name="tpl-${id}" value="${t}" ${i === 0 ? "checked" : ""}>${t === "original" ? "Original format" : t[0].toUpperCase() + t.slice(1)}</label>`).join("")}</div>
+    <div class="seg" role="radiogroup" aria-label="Template">${templates.map((t, i) => `<label><input type="radio" name="tpl-${id}" value="${t}" ${i === 0 ? "checked" : ""}>${t === "file" ? "Your original file" : t === "original" ? (fileId ? "Editable copy" : "Original format") : t[0].toUpperCase() + t.slice(1)}</label>`).join("")}</div>
     <div class="seg" role="radiogroup" aria-label="Preview style">${[["page", "Page view"], ["flow", "Borderless"]].map(([v, l]) => `<label><input type="radio" name="view-${id}" value="${v}" ${view === v ? "checked" : ""}>${l}</label>`).join("")}</div>
     <span class="grow"></span>
     <button class="btn small" data-act="print">Print / PDF</button>
@@ -559,13 +616,18 @@ function resumeExportBar(id) {
     <button class="btn small ghost" data-act="copy">Copy text</button>
   </div><div class="resume-preview" data-preview="${id}" style="margin-top:12px"></div>`;
 }
-function bindResumeExport(root, id, getResume) {
+function bindResumeExport(root, id, getResume, fileId = "") {
   const bar = $(`[data-export="${id}"]`, root);
   const prev = $(`[data-preview="${id}"]`, root);
   if (!bar) return;
   const tpl = () => $(`input[name="tpl-${id}"]:checked`, bar)?.value || "original";
   const view = () => $(`input[name="view-${id}"]:checked`, bar)?.value || "page";
-  const draw = () => { S.ui.resumeView = view(); paintResume(prev, getResume(), tpl(), view()); };
+  const fileUrl = `/api/resume-file/${fileId}`;
+  const draw = () => {
+    S.ui.resumeView = view();
+    if (tpl() === "file") prev.innerHTML = `<iframe class="file-preview" title="Your uploaded resume" src="${fileUrl}#view=FitH&navpanes=0"></iframe><p class="small muted">This is the exact file you uploaded. Print / PDF opens it unchanged.</p>`;
+    else paintResume(prev, getResume(), tpl(), view());
+  };
   bar.addEventListener("change", draw);
   let lastW = 0;
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
@@ -579,11 +641,13 @@ function bindResumeExport(root, id, getResume) {
     if (!act) return;
     const r = getResume();
     const base = fileSafe(`${r.contact?.name || "Resume"}-${activeFocus().roles?.[0] || "Resume"}`);
-    if (act === "print") {
-      const sp = pageSpec(r, tpl());
-      printHTML(renderResume(r, tpl()), `size: ${sp.size === "A4" ? "A4" : "letter"}; margin: ${sp.margin.map((v) => `${v}pt`).join(" ")};`);
+    if (act === "print" && tpl() === "file") window.open(fileUrl, "_blank");
+    else if (act === "print") {
+      const tight = fitFor(r, tpl());
+      const sp = resumeBlocks(r, tpl(), tight).sp;
+      printHTML(renderResume(r, tpl(), tight), `size: ${sp.size === "A4" ? "A4" : "letter"}; margin: ${sp.margin.map((v) => `${v}pt`).join(" ")};`);
     }
-    if (act === "docx") exportDocx({ kind: "resume", resume: r, template: tpl() }, `${base}.docx`);
+    if (act === "docx") exportDocx({ kind: "resume", resume: r, template: tpl() === "file" ? "original" : tpl() }, `${base}.docx`);
     if (act === "txt") download(`${base}.txt`, toText(r));
     if (act === "copy") copyText(toText(r));
   });
@@ -706,6 +770,10 @@ function saveDocument(type, title, data, jobRef = S.ui.job) {
 
 // ================= Router / navigation =================
 const ICONS = {
+  answers: '<path d="M4 5h16v11H9l-5 4zM8 9h8M8 12h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  inbox: '<path d="M4 13l2.500-8h11l2.500 8M4 13v6h16v-6M4 13h5l1 2.500h4l1-2.500h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  linkedin: '<rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 10.5V17M8 7.2v.1M12 17v-6.5M12 13c0-1.6 1-2.5 2.4-2.5S16.5 11.400 16.500 13v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  apis: '<path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   interests: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
   library: '<path d="M4 7l8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>',
   dashboard: '<path d="M4 13h6V4H4zm10 7h6V11h-6zM4 20h6v-4H4zm10-11h6V4h-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
@@ -724,10 +792,10 @@ const ICONS = {
 };
 const VIEWS = {};
 const NAV = [
-  ["Overview", ["dashboard", "profile", "interests", "resumes"]],
-  ["Apply", ["evaluate", "ats", "jobs", "companies", "targets"]],
+  ["Overview", ["dashboard", "profile", "answers", "interests", "resumes"]],
+  ["Apply", ["evaluate", "ats", "jobs", "linkedin", "inbox", "companies", "targets"]],
   ["Reach out", ["networking", "cover", "interview"]],
-  ["Manage", ["tracker", "library", "settings"]],
+  ["Manage", ["tracker", "library", "apis", "settings"]],
 ];
 function view(id, title, render) {
   VIEWS[id] = { id, title, render };
@@ -737,7 +805,7 @@ function renderNav() {
   const cur = currentRoute().id;
   const due = S.tracker.items.filter(isFollowUpDue).length;
   const leadsDue = S.leads.items.filter(isLeadDue).length;
-  $("#sidebar").innerHTML = NAV.map(([g, ids]) => `<div class="nav-group">${g}</div>${ids.map((id) => `<a href="#/${id}" ${id === cur ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>${VIEWS[id].title}${id === "tracker" && due ? `<span class="badge warn">${due}</span>` : ""}${id === "networking" && leadsDue ? `<span class="badge warn">${leadsDue}</span>` : ""}<span class="badge accent" data-busy="${id}" hidden>…</span></a>`).join("")}`).join("");
+  $("#sidebar").innerHTML = NAV.map(([g, ids]) => `<div class="nav-group">${g}</div>${ids.map((id) => `<a href="#/${id}" ${id === cur ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>${VIEWS[id].title}${id === "tracker" && due ? `<span class="badge warn">${due}</span>` : ""}${id === "inbox" && inbox.count() ? `<span class="badge accent">${inbox.count()}</span>` : ""}${id === "networking" && leadsDue ? `<span class="badge warn">${leadsDue}</span>` : ""}<span class="badge accent" data-busy="${id}" hidden>…</span></a>`).join("")}`).join("");
   $("#sidebar").insertAdjacentHTML("beforeend", `<div class="version">v${esc(S.status.version || "")} · ${esc(S.status.build || "")}</div>`);
   updateNavBusy();
   const fp = $("#focusPill");
@@ -1012,6 +1080,9 @@ async function addResumeFromFile(file) {
     const data = await readFileAsBase64(file);
     const r = await api("POST", "/api/parse", { name: file.name, mime: file.type, data });
     const item = { id: uid(), name: file.name.replace(/\.[^.]+$/, ""), createdAt: new Date().toISOString(), text: r.text, layout: r.layout || null, meta: r.meta, structured: null, source: "upload" };
+    if (["pdf", "docx"].includes(r.meta.type)) {
+      try { await api("POST", "/api/resume-file", { id: item.id, name: file.name, data }); item.fileId = item.id; } catch (e) { toast(`Couldn't keep the original file: ${e.message}`, "bad"); }
+    }
     S.resumes.items.unshift(item);
     if (!S.resumes.activeId) S.resumes.activeId = item.id;
     S.ui.resumeSel = item.id;
@@ -1210,7 +1281,7 @@ view("resumes", "Resumes", (main) => {
         ${items.length ? `<ul class="list">${items.map((r) => `<li><div class="row"><label class="check" style="margin:0" title="Make active"><input type="radio" name="activeRes" value="${esc(r.id)}" ${r.id === S.resumes.activeId ? "checked" : ""}><span class="sr-only">Active</span></label>
           <button class="btn ghost small grow" style="justify-content:flex-start;text-align:left;white-space:normal" data-open="${esc(r.id)}"><b>${esc(r.name)}</b></button>
           ${r.id === sel?.id ? '<span class="badge accent">open</span>' : ""}</div>
-          <div class="small muted" style="padding-left:30px">${fmtDate(r.createdAt)} · ${esc(r.source === "tailored" ? `tailored${r.job?.company ? ` for ${r.job.company}` : ""}` : r.meta?.type?.toUpperCase() || "pasted")}${r.structured ? " · structured" : ""}${r.id === S.resumes.activeId ? " · <b>active</b>" : ""}</div></li>`).join("")}</ul>` : `<p class="muted">No resumes yet.</p>`}
+          <div class="small muted ver-meta">${fmtDate(r.createdAt)} · ${esc(r.source === "tailored" ? `tailored${r.job?.company ? ` for ${r.job.company}` : ""}` : r.meta?.type?.toUpperCase() || "pasted")}${r.structured ? " · structured" : ""}${r.id === S.resumes.activeId ? " · <b>active</b>" : ""}</div></li>`).join("")}</ul>` : `<p class="muted">No resumes yet.</p>`}
       </div>
     </div>
     <div class="stack">${sel ? resumeDetailHTML(sel) : `<div class="card empty">Add a resume to see it here.</div>`}</div>
@@ -1245,18 +1316,20 @@ view("resumes", "Resumes", (main) => {
 });
 
 function resumeDetailHTML(r) {
-  const tab = S.ui.resumeTab || (r.structured ? "preview" : "text");
+  const pdfFile = r.fileId && r.meta?.type === "pdf" ? r.fileId : "";
+  const tab = S.ui.resumeTab || (r.structured || pdfFile ? "preview" : "text");
   const m = r.meta || {};
   const warn = [m.hasTables && "tables", m.hasImages && "images", m.multiColumn && "multiple columns"].filter(Boolean);
   return `<div class="card"><div class="card-head"><input type="text" id="resName" value="${esc(r.name)}" aria-label="Version name" style="font-weight:700;max-width:360px"><span class="spacer"></span>
       <button class="btn small" id="resDup">Duplicate</button><button class="btn small ghost danger" id="resDel">Delete</button></div>
     <div class="row small muted" style="margin-bottom:10px">${m.type ? `<span class="badge">${esc(m.type.toUpperCase())}</span>` : ""}${m.pages ? `<span>${m.pages} page${m.pages > 1 ? "s" : ""}</span>` : ""}<span>${(r.text || "").split(/\s+/).filter(Boolean).length} words</span>
-      ${warn.length ? `<span class="badge warn">has ${warn.join(", ")}</span>` : ""}<a href="#/ats" class="small">ATS check →</a></div>
+      ${warn.length ? `<span class="badge warn">has ${warn.join(", ")}</span>` : ""}<a href="#/ats" class="small">ATS check →</a>${r.fileId ? `<a href="/api/resume-file/${r.fileId}" target="_blank" class="small">Open original file</a>` : ""}</div>
     ${(m.warnings || []).map((w) => `<div class="notice warn small" style="margin-bottom:8px">${esc(w)}</div>`).join("")}
     ${!r.structured ? `<div class="notice info" style="margin-bottom:10px"><div class="grow">To use templates, the format lock and tailoring, Claude reads this resume into sections (wording copied exactly, nothing improved).</div><button class="btn small primary" id="resStructure"><span class="ai-dot"></span>Structure it</button></div>${slotHTML("structure")}` : ""}
-    <div class="tabs" role="tablist">${[["preview", "Preview & export", !!r.structured], ["edit", "Edit", true], ["text", "Plain text", true]].filter((x) => x[2]).map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-rtab="${k}">${l}</button>`).join("")}</div>
+    <div class="tabs" role="tablist">${[["preview", "Preview & export", !!(r.structured || pdfFile)], ["edit", "Edit", true], ["text", "Plain text", true]].filter((x) => x[2]).map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-rtab="${k}">${l}</button>`).join("")}</div>
     <div id="resTab">
-      ${tab === "preview" && r.structured ? `${r.structured.format ? `<p class="small muted">Detected format: ${esc(r.structured.format.headingCase)} headings · bullet “${esc(r.structured.format.bulletChar)}” · ${esc(r.structured.format.dateStyle)} · ${esc(r.structured.format.itemLayout)}${r.structured.format.page ? "" : " · page layout not measured"} <button class="btn small ghost" id="resRestructure" title="Re-check line breaks, separators and date placement against your original, without using AI">Fix formatting</button></p>${slotHTML("structure")}` : ""}${resumeExportBar("res")}` : ""}
+      ${tab === "preview" && r.structured ? `${r.structured.format ? `<p class="small muted">Detected format: ${esc(r.structured.format.headingCase)} headings · bullet “${esc(r.structured.format.bulletChar)}” · ${esc(r.structured.format.dateStyle)} · ${esc(r.structured.format.itemLayout)}${r.structured.format.page ? "" : " · page layout not measured"} <button class="btn small ghost" id="resRestructure" title="Re-check line breaks, separators and date placement against your original, without using AI">Fix formatting</button></p>${slotHTML("structure")}` : ""}${resumeExportBar("res", pdfFile)}` : ""}
+      ${tab === "preview" && !r.structured && pdfFile ? `<iframe class="file-preview" title="Your uploaded resume" src="/api/resume-file/${pdfFile}#view=FitH&navpanes=0"></iframe>` : ""}
       ${tab === "edit" ? (r.structured ? `<div id="resEditor">${structuredEditorHTML(r.structured)}</div><p class="small muted" style="margin-top:8px">Changes save automatically.</p>` : `<div class="field"><label>Resume text</label><textarea id="resText" class="xtall">${esc(r.text)}</textarea></div>`) : ""}
       ${tab === "text" ? `<div class="row" style="margin-bottom:8px"><button class="btn small" data-copy-from="#plainText">Copy</button><button class="btn small" id="dlTxt">Download .txt</button></div><textarea id="plainText" class="xtall mono" readonly>${esc(r.structured ? toText(r.structured) : r.text)}</textarea>` : ""}
     </div></div>`;
@@ -1267,6 +1340,7 @@ function bindResumeDetail(main, r) {
   $("#resDel").addEventListener("click", () => {
     if (!confirm(`Delete “${r.name}”? This can't be undone.`)) return;
     S.resumes.items = S.resumes.items.filter((x) => x.id !== r.id);
+    if (r.fileId && !S.resumes.items.some((x) => x.fileId === r.fileId)) api("DELETE", `/api/resume-file/${r.fileId}`).catch(() => {});
     if (S.resumes.activeId === r.id) S.resumes.activeId = S.resumes.items[0]?.id || null;
     S.ui.resumeSel = null;
     save("resumes");
@@ -1298,7 +1372,7 @@ function bindResumeDetail(main, r) {
       if (JSON.stringify(x.structured.contact?.links) !== JSON.stringify(r.structured.contact?.links)) { r.structured.contact.links = x.structured.contact.links; save("resumes"); if (currentRoute().id === "resumes") rerender(); }
     }).catch(() => {});
   }
-  if (r.structured) bindResumeExport(main, "res", () => r.structured);
+  if (r.structured) bindResumeExport(main, "res", () => r.structured, r.fileId && r.meta?.type === "pdf" ? r.fileId : "");
   const ed = $("#resEditor");
   if (ed) bindStructuredEditor(ed, r.structured, () => { if (r.source === "tailored") r.text = toText(r.structured); save("resumes"); }, rerender);
   $("#resText")?.addEventListener("input", (e) => { r.text = e.target.value; save("resumes"); });
@@ -1821,7 +1895,7 @@ const leadsAt = (company) => S.leads.items.filter((l) => l.rating !== "not" && s
 function trackJob(j, status = "applied", extra = {}) {
   let t = trackedFor(j);
   if (!t) {
-    t = { id: uid(), jobId: j.id, company: j.company, role: j.title, url: j.applyUrl || j.url, location: j.location, type: j.type, salary: typeof payLine === "function" ? payLine(j) : j.salary, description: j.description, status, savedAt: today(), appliedAt: status === "applied" ? today() : "", followUpAt: status === "applied" ? dayAfter(today(), followUpDays()) : "", contacts: "", notes: "", resumeId: "", coverId: "", source: j.source || "", history: [{ status, at: new Date().toISOString() }], ...extra };
+    t = { id: uid(), jobId: j.id, company: j.company, role: j.title, url: j.applyUrl || j.url, location: j.location, type: j.type, salary: typeof payLine === "function" ? payLine(j) : j.salary, description: j.description, status, savedAt: today(), appliedAt: status === "applied" ? today() : "", followUpAt: status === "applied" ? dayAfter(today(), followUpDays()) : "", contacts: "", notes: "", resumeId: "", coverId: "", source: j.source || "", platform: AGGREGATORS.has(j.source) ? platformName(j.via) : "", logo: j.logo || "", history: [{ status, at: new Date().toISOString() }], ...extra };
     S.tracker.items.unshift(t);
   }
   // Marking applied moves a saved entry forward; it never moves an interview back.
@@ -3386,7 +3460,7 @@ function bindAutofill(dlg, f) {
   const say = (text, kind = "") => { msg.hidden = !text; msg.className = `autofill-msg small ${kind}`; msg.textContent = text; };
   const apply = (d, extra = {}) => {
     const put = (name, v) => { const el = f.elements[name]; if (el && v && v !== "Unspecified") { el.value = v; return true; } return false; };
-    const got = [put("company", d.company) && "company", put("role", d.role) && "role", put("type", d.type) && "type", put("salary", d.salary), put("source", d.source) && "where from", (["interviewing", "offer", "rejected", "ghosted"].includes(d.status) ? put("status", d.status) && "status" : false), put("appliedAt", /^\d{4}-\d{2}-\d{2}$/.test(d.appliedAt || "") && d.appliedAt <= today() ? d.appliedAt : ""), put("url", extra.url) && "link", put("description", extra.description)].filter(Boolean).length;
+    const got = [put("company", d.company) && "company", put("role", d.role) && "role", put("type", d.type) && "type", put("salary", d.salary), put("platform", d.source) && "applied on", (["interviewing", "offer", "rejected", "ghosted"].includes(d.status) ? put("status", d.status) && "status" : false), put("appliedAt", /^\d{4}-\d{2}-\d{2}$/.test(d.appliedAt || "") && d.appliedAt <= today() ? d.appliedAt : ""), put("url", extra.url) && "link", put("description", extra.description)].filter(Boolean).length;
     const loc = [d.location, d.workplace && d.workplace !== "Unspecified" && !new RegExp(d.workplace, "i").test(d.location || "") ? d.workplace : ""].filter(Boolean).join(" · ");
     if (loc && f.elements.notes && !f.elements.notes.value.includes(loc)) f.elements.notes.value = `${loc}${d.notes ? ` · ${d.notes}` : ""}${f.elements.notes.value ? `\n${f.elements.notes.value}` : ""}`;
     f.status.dispatchEvent(new Event("change"));
@@ -3493,12 +3567,12 @@ function editApplication(t = null, preset = null) {
       <div class="field" data-rolefield ${["accepted", "working", "ended"].includes(t.status) ? "" : "hidden"}><label>Start date</label><input type="date" name="startAt" value="${esc(t.startAt || "")}"></div>
       <div class="field" data-rolefield ${["working", "ended"].includes(t.status) ? "" : "hidden"}><label>End date <span class="hint">if it ended or has a set end</span></label><input type="date" name="endAt" value="${esc(t.endAt || "")}"></div>
       <div class="field"><label>Posting URL</label><input type="url" name="url" value="${esc(t.url)}"></div>
-      <div class="field"><label>Where from <span class="hint">LinkedIn, Indeed, a referral…</span></label><input type="text" name="source" list="srcList" value="${esc(t.source || "")}"><datalist id="srcList">${["LinkedIn", "Indeed", "Glassdoor", "ZipRecruiter", "Company site", "Referral", "Recruiter", "Other"].map((x) => `<option value="${x}">`).join("")}</datalist></div>
+      <div class="field"><label>Applied on <span class="hint">LinkedIn, the company site, a referral…</span></label><input type="text" name="platform" list="srcList" value="${esc(t.platform || "")}" placeholder="${esc(appPlatform(t) === "Not set" ? "Worked out from the link" : appPlatform(t))}"><datalist id="srcList">${["LinkedIn", "Indeed", "Glassdoor", "ZipRecruiter", "Company website", "Greenhouse", "Lever", "Workday", "Behance", "Email", "Referral", "Recruiter"].map((x) => `<option value="${x}">`).join("")}</datalist></div>
       <div class="field"><label>Salary / rate</label><input type="text" name="salary" value="${esc(t.salary)}"></div>
       <div class="field"><label>Resume used</label><select name="resumeId"><option value="">—</option>${S.resumes.items.map((r) => `<option value="${esc(r.id)}" ${t.resumeId === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></div>
       <div class="field"><label>Cover letter used</label><select name="coverId"><option value="">—</option>${covers.map((c) => `<option value="${esc(c.id)}" ${t.coverId === c.id ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select></div>
     </div>
-    <div class="field"><label>Contacts <span class="hint">recruiter, referrer, hiring manager</span> <button type="button" class="btn small" id="findContact" style="margin-left:8px"><span class="ai-dot"></span>Find a contact</button></label><textarea name="contacts" style="min-height:60px">${esc(t.contacts)}</textarea></div>
+    <div class="field"><div class="label-row"><label>Contacts <span class="hint">recruiter, referrer, hiring manager</span></label><button type="button" class="btn small" id="findContact"><span class="ai-dot"></span>Find a contact</button></div><textarea name="contacts" style="min-height:60px">${esc(t.contacts)}</textarea></div>
     <div class="field"><label>Notes</label><textarea name="notes">${esc(t.notes)}</textarea></div>
     ${peopleAtHTML(t.company)}
     <details><summary class="small" style="cursor:pointer">Job description</summary><textarea name="description" class="tall" style="margin-top:6px">${esc(t.description)}</textarea></details>
@@ -3593,6 +3667,31 @@ function deleteApp(id) {
   rerender();
 }
 
+// Where an application was made. A platform you set wins; otherwise it's read from the link or the job source.
+const APPLY_HOSTS = [[/linkedin\./, "LinkedIn"], [/indeed\./, "Indeed"], [/glassdoor\./, "Glassdoor"], [/ziprecruiter\./, "ZipRecruiter"], [/greenhouse\.io/, "Greenhouse"], [/lever\.co/, "Lever"], [/ashbyhq\.com/, "Ashby"], [/myworkdayjobs\.|workday\./, "Workday"], [/wellfound\.|angel\.co/, "Wellfound"], [/builtin/, "Built In"], [/behance\./, "Behance"], [/dribbble\./, "Dribbble"], [/upwork\./, "Upwork"], [/fiverr\./, "Fiverr"], [/workingnotworking\./, "Working Not Working"], [/smartrecruiters\./, "SmartRecruiters"], [/icims\./, "iCIMS"], [/jobvite\./, "Jobvite"], [/bamboohr\./, "BambooHR"], [/workable\./, "Workable"], [/monster\./, "Monster"], [/dice\.com/, "Dice"]];
+const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, "").toLowerCase(); } catch { return ""; } };
+function appPlatform(t) {
+  if (t.platform) return t.platform;
+  const host = hostOf(t.url);
+  const known = host && APPLY_HOSTS.find(([re]) => re.test(host));
+  if (known) return known[1];
+  if (t.source && !AGGREGATORS.has(t.source) && !/^(manual|autofill|web)$/i.test(t.source)) return platformName(t.source);
+  return host ? "Company website" : "Not set";
+}
+const PLATFORM_HUES = { LinkedIn: 210, Indeed: 228, Glassdoor: 150, ZipRecruiter: 110, Greenhouse: 165, Lever: 250, Ashby: 275, Workday: 30, Wellfound: 0, Behance: 220, Dribbble: 335, Upwork: 95, "Company website": 185 };
+const hueOf = (s) => [...String(s || "")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+const platformPill = (name) => `<span class="pf-pill ${name === "Not set" ? "none" : ""}" style="--hue:${PLATFORM_HUES[name] ?? hueOf(name)}">${esc(name)}</span>`;
+// The company's initial, covered by its logo when we have one (from LinkedIn, or the company's own site).
+function companyIcon(t) {
+  const own = appPlatform(t) === "Company website" ? hostOf(t.url) : "";
+  const src = /^https:\/\//.test(t.logo || "") ? t.logo : own ? `https://${own}/favicon.ico` : "";
+  return `<span class="co-icon" style="--hue:${hueOf(t.company)}">${esc(String(t.company || "?").trim().charAt(0).toUpperCase())}${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>`;
+}
+const TABLE_SORTS = {
+  company: (t) => String(t.company || "").toLowerCase(), platform: (t) => appPlatform(t).toLowerCase(), status: (t) => STATUSES.indexOf(t.status),
+  applied: (t) => t.appliedAt || t.savedAt || "", followup: (t) => (t.followUpDone || t.archived ? "9999" : t.followUpAt || "9999"),
+};
+
 view("tracker", "Tracker", (main) => {
   const all = S.tracker.items;
   const show = S.ui.trackerShow || "active";
@@ -3604,7 +3703,12 @@ view("tracker", "Tracker", (main) => {
   const shown = all.filter(inShow);
   const months = [...new Set(shown.map(monthOf))].sort().reverse();
   const scoped = shown.filter((t) => !month || monthOf(t) === month);
-  const items = tq ? scoped.filter((t) => `${t.role} ${t.company} ${t.notes} ${t.contacts} ${t.location}`.toLowerCase().includes(tq)) : scoped;
+  const platform = S.ui.trackerPlatform || "";
+  const searched = tq ? scoped.filter((t) => `${t.role} ${t.company} ${t.notes} ${t.contacts} ${t.location} ${appPlatform(t)}`.toLowerCase().includes(tq)) : scoped;
+  const platforms = Object.entries(searched.reduce((m, t) => ((m[appPlatform(t)] = (m[appPlatform(t)] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]);
+  const items = platform && platforms.some(([p]) => p === platform) ? searched.filter((t) => appPlatform(t) === platform) : searched;
+  const groupBy = S.ui.trackerGroup || ls.get("trackerGroup", "platform");
+  const sort = S.ui.trackerSort || { key: "applied", dir: -1 };
   const due = all.filter(isFollowUpDue);
   const sent = scoped.filter((t) => t.appliedAt || ["applied", "responded", "interviewing", "offer", "rejected", "ghosted", "withdrawn"].includes(t.status));
   const weekAgo = addDays(-7);
@@ -3616,17 +3720,42 @@ view("tracker", "Tracker", (main) => {
   const card = (t) => {
     const leads = leadCount(t);
     const when = [t.appliedAt && `Applied ${fmtDate(t.appliedAt)}`, S.status?.followUpReminders !== false && !isFollowUpDue(t) && t.followUpAt && !t.archived && ["applied", "interviewing", "saved"].includes(t.status) && `Follow up ${fmtDate(t.followUpAt)}`].filter(Boolean);
-    const chips = [["rejected", "ghosted", "withdrawn", "ended"].includes(t.status) && `<span class="badge st-chip st-${t.status}">${STATUS_LABEL[t.status]}</span>`, t.source && `<span class="badge platform${/linkedin/i.test(t.source) ? " li" : ""}">${esc(t.source)}</span>`, t.type && t.type !== "Unspecified" && `<span class="badge">${esc(t.type)}</span>`, leads && `<span class="badge accent">${leads} lead${leads > 1 ? "s" : ""} here</span>`].filter(Boolean);
+    const chips = [["rejected", "ghosted", "withdrawn", "ended"].includes(t.status) && `<span class="badge st-chip st-${t.status}">${STATUS_LABEL[t.status]}</span>`, platformPill(appPlatform(t)), t.type && t.type !== "Unspecified" && `<span class="badge">${esc(t.type)}</span>`, leads && `<span class="badge accent">${leads} lead${leads > 1 ? "s" : ""} here</span>`].filter(Boolean);
     return `<div class="app-card ${t.archived ? "dim" : ""}" data-app="${esc(t.id)}" tabindex="0" role="button">
-      <div class="ac-role">${esc(t.role)}</div><div class="ac-co">${esc(t.company)}</div>
-      ${chips.length ? `<div class="ac-chips">${chips.join("")}</div>` : ""}
+      <div class="ac-top">${companyIcon(t)}<div class="ac-name"><div class="ac-role">${esc(t.role)}</div><div class="ac-co">${esc(t.company)}</div></div></div>
+      <div class="ac-chips">${chips.join("")}</div>
       ${when.length ? `<div class="ac-when">${when.map((x) => `<div>${esc(x)}</div>`).join("")}</div>` : ""}
       ${isFollowUpDue(t) ? `<div class="followup" title="Reminder: it's been ${followUpDays()}+ days since you applied"><span>⏰ Follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}" aria-label="Clear this reminder for good">Clear</button></div>` : ""}
       <div class="ac-foot">${acts(t)}</div></div>`;
   };
-  const rows = (list) => list.map((t) => `<tr data-app="${esc(t.id)}" class="${t.archived ? "dim" : ""}" style="cursor:pointer"><td><b>${esc(t.role)}</b></td><td>${esc(t.company)}</td><td>${STATUS_LABEL[t.status]}${t.archived ? ' <span class="badge">archived</span>' : ""}</td><td>${fmtDate(t.appliedAt)}</td><td ${isFollowUpDue(t) ? 'style="color:var(--bad);font-weight:600"' : ""}>${t.archived ? "" : isFollowUpDue(t) ? `<span class="followup"><span>⏰ Time to follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}">Clear</button></span>` : t.followUpDone ? "" : fmtDate(t.followUpAt)}</td><td>${esc(t.type)}</td><td>${leadCount(t) || ""}</td><td class="small">${esc(resumeById(t.resumeId)?.name || "")}</td><td>${acts(t)}</td></tr>`).join("");
-  const head = `<thead><tr><th>Role</th><th>Company</th><th>Status</th><th>Applied</th><th>Follow up</th><th>Type</th><th>Leads</th><th>Resume</th><th></th></tr></thead>`;
-
+  const statusSelect = (t) => `<select class="st-select st-${t.status}" data-status="${esc(t.id)}" aria-label="Status of ${esc(t.role)} at ${esc(t.company)}">${STATUSES.map((x) => `<option value="${x}" ${x === t.status ? "selected" : ""}>${STATUS_LABEL[x]}</option>`).join("")}</select>`;
+  const followCell = (t) => (t.archived ? "" : isFollowUpDue(t) ? `<span class="followup"><span>⏰ Due</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}">Clear</button></span>` : t.followUpDone || S.status?.followUpReminders === false ? "" : fmtDate(t.followUpAt));
+  const row = (t) => {
+    const extra = [t.location, t.type !== "Unspecified" && t.type, t.salary, resumeById(t.resumeId)?.name].filter(Boolean);
+    const leads = leadCount(t);
+    return `<tr data-app="${esc(t.id)}" class="${t.archived ? "dim" : ""}" tabindex="0">
+      <td class="c-co"><div class="co-cell">${companyIcon(t)}<div><div class="co-name">${esc(t.company)}${leads ? ` <span class="badge accent">${leads} lead${leads > 1 ? "s" : ""}</span>` : ""}${t.archived ? ' <span class="badge">archived</span>' : ""}</div><div class="co-role">${esc(t.role)}</div>${extra.length ? `<div class="co-extra">${extra.map(esc).join(" · ")}</div>` : ""}</div></div></td>
+      <td data-label="Applied on">${platformPill(appPlatform(t))}</td>
+      <td data-label="Status">${statusSelect(t)}</td>
+      <td data-label="Applied" class="nowrap">${fmtDate(t.appliedAt) || '<span class="muted">Not yet</span>'}</td>
+      <td data-label="Follow up" class="nowrap">${followCell(t)}</td>
+      <td class="c-act">${/^https?:/.test(t.url || "") ? `<a class="link" href="${esc(t.url)}" target="_blank" rel="noopener" data-open>Posting ↗</a>` : ""}${acts(t)}</td></tr>`;
+  };
+  const th = (key, label) => `<th aria-sort="${sort.key === key ? (sort.dir > 0 ? "ascending" : "descending") : "none"}"><button class="th-sort" data-sort="${key}">${label}${sort.key === key ? (sort.dir > 0 ? " ↑" : " ↓") : ""}</button></th>`;
+  const sorted = (list) => [...list].sort((a, b) => { const x = TABLE_SORTS[sort.key](a), y = TABLE_SORTS[sort.key](b); return (x < y ? -1 : x > y ? 1 : 0) * sort.dir; });
+  const tableHead = `<thead><tr>${th("company", "Company and role")}${th("platform", "Applied on")}${th("status", "Status")}${th("applied", "Applied")}${th("followup", "Follow up")}<th><span class="sr-only">Actions</span></th></tr></thead>`;
+  const table = (list) => `<table class="apps">${tableHead}<tbody>${sorted(list).map(row).join("")}</tbody></table>`;
+  const grouped = (list) => {
+    if (groupBy === "none") return `<div class="card apps-card">${table(list)}</div>`;
+    const keyOf = groupBy === "status" ? (t) => t.status : appPlatform;
+    const keys = [...new Set(list.map(keyOf))].sort((a, b) => (groupBy === "status" ? STATUSES.indexOf(a) - STATUSES.indexOf(b) : list.filter((t) => keyOf(t) === b).length - list.filter((t) => keyOf(t) === a).length));
+    return keys.map((k) => {
+      const g = list.filter((t) => keyOf(t) === k);
+      const title = groupBy === "status" ? `<span class="badge st-chip st-${k}">${STATUS_LABEL[k]}</span>` : platformPill(k);
+      const replied = g.filter((t) => ["responded", "interviewing", "offer", "accepted", "working"].includes(t.status)).length;
+      return `<div class="card apps-card"><div class="apps-group">${title}<b>${g.length}</b><span class="muted small">application${g.length === 1 ? "" : "s"}${groupBy === "platform" && replied ? ` · ${replied} got a reply` : ""}</span></div>${table(g)}</div>`;
+    }).join("");
+  };
   let body;
   if (!all.length && mode !== "roles") body = `<div class="card empty">No applications yet. Add one, or press “I applied” or “Track” on any job.</div>`;
   else if (!items.length && mode !== "roles") body = `<div class="card empty">${tq ? `No applications match “${esc(S.ui.trackerSearch)}”.` : show === "archived" ? "Nothing archived yet. Archive an application to tuck it away without deleting it." : "Nothing here for this month."}</div>`;
@@ -3640,15 +3769,15 @@ view("tracker", "Tracker", (main) => {
       const chips = [[applied, "applied"], [n("responded"), "responded"], [n("interviewing"), "interviewing"], [n("offer"), "offer"], [n("rejected"), "rejected"], [n("withdrawn"), "withdrawn"], [n("accepted") + n("working"), "hired"], [n("ghosted"), "no reply"], [n("saved"), "just saved"]].filter(([c]) => c);
       return `<div class="card" style="margin-bottom:14px"><div class="card-head"><h2>${esc(monthLabel(m))}</h2><span class="spacer"></span><span class="muted small">${g.length} job${g.length === 1 ? "" : "s"}</span></div>
         <div class="chips" style="margin-bottom:10px">${chips.map(([c, l]) => `<span class="chip">${c} ${l}</span>`).join("")}</div>
-        <div class="table-wrap"><table>${head}<tbody>${rows(g)}</tbody></table></div></div>`;
+        ${table(g)}</div>`;
     }).join("");
   } else if (mode === "board") {
     const LANES = [["saved", "Saved", ["saved"]], ["applied", "Applied", ["applied"]], ["responded", "Responded", ["responded"]], ["interviewing", "Interviewing", ["interviewing"]], ["offer", "Offer", ["offer"]], ["closed", "Closed", ["rejected", "ghosted", "withdrawn", "ended"]]];
     const by = Object.fromEntries(LANES.map(([id, , sts]) => [id, items.filter((t) => sts.includes(t.status))]));
     // Lanes with cards get room to breathe; empty ones shrink to a slim column so all of them fit on screen.
-    body = `<div class="kanban" style="grid-template-columns:${LANES.map(([id]) => (by[id].length ? "minmax(190px,1.4fr)" : "minmax(140px,.7fr)")).join(" ")}">${LANES.map(([id, label]) => `<section class="lane st-${id}${by[id].length ? "" : " empty"}" aria-label="${label}"><h4><span class="dot"></span><span class="lane-name">${label}</span>${by[id].length ? `<span class="lane-count">${by[id].length}</span>` : ""}</h4>${by[id].length ? by[id].map(card).join("") : `<div class="lane-empty">Nothing yet</div>`}</section>`).join("")}</div>${roles.length ? `<p class="small muted" style="margin-top:6px">${roles.length} accepted or current role${roles.length > 1 ? "s are" : " is"} in the <a href="#" data-tm="roles">Current roles</a> tab.</p>` : ""}`;
+    body = `<div class="kanban" style="grid-template-columns:${LANES.map(([id]) => (by[id].length ? "minmax(166px,1.4fr)" : "minmax(108px,.6fr)")).join(" ")}">${LANES.map(([id, label]) => `<section class="lane st-${id}${by[id].length ? "" : " empty"}" aria-label="${label}"><h4><span class="dot"></span><span class="lane-name">${label}</span>${by[id].length ? `<span class="lane-count">${by[id].length}</span>` : ""}</h4>${by[id].length ? by[id].map(card).join("") : `<div class="lane-empty">Nothing yet</div>`}</section>`).join("")}</div>${roles.length ? `<p class="small muted" style="margin-top:6px">${roles.length} accepted or current role${roles.length > 1 ? "s are" : " is"} in the <a href="#" data-tm="roles">Current roles</a> tab.</p>` : ""}`;
   }
-  else body = `<div class="card table-wrap"><table>${head}<tbody>${rows(items)}</tbody></table></div>`;
+  else body = grouped(items);
 
   main.innerHTML = `${pageHead("Applications", "Every job you've applied to, from saved through offer. Archive what's finished, or view it month by month.", `<button class="btn" id="csvBtn">Export CSV</button><button class="btn" id="addRole">+ Add a current role</button><button class="btn primary" id="addApp">+ Add</button>`)}
   ${due.length ? `<div class="notice warn" style="margin-bottom:14px"><div class="grow"><b>${due.length} follow-up${due.length > 1 ? "s" : ""} due:</b> ${due.map((t) => esc(`${t.role} @ ${t.company}`)).join(", ")}. A short, friendly check-in is normal about a week after applying.</div></div>` : ""}
@@ -3665,7 +3794,23 @@ view("tracker", "Tracker", (main) => {
     <input type="search" id="trackerSearch" placeholder="Search applications…" value="${esc(S.ui.trackerSearch || "")}" style="max-width:220px">
     ${doneCount && show !== "archived" ? `<button class="btn small" id="archiveDone" title="Archive every application marked Rejected, Ghosted or Withdrawn">Archive ${doneCount} closed (rejected, withdrawn, no reply)</button>` : ""}
   </div>
+  ${mode !== "roles" && platforms.length ? `<div class="pf-filter" role="group" aria-label="Filter by where you applied"><button class="pf-chip" data-pf="" aria-pressed="${!platform}">All <b>${searched.length}</b></button>${platforms.map(([p, n]) => `<button class="pf-chip" data-pf="${esc(p)}" aria-pressed="${p === platform}" style="--hue:${PLATFORM_HUES[p] ?? hueOf(p)}"><i></i>${esc(p)} <b>${n}</b></button>`).join("")}
+    ${mode === "table" ? `<span class="grow"></span><label class="small muted">Group by <select id="trGroup" class="mini">${[["platform", "Platform"], ["status", "Status"], ["none", "Nothing"]].map(([v, l]) => `<option value="${v}" ${v === groupBy ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}</div>` : ""}
   ${body}`;
+
+  $$("[data-pf]", main).forEach((b) => b.addEventListener("click", () => { S.ui.trackerPlatform = b.dataset.pf; rerender(); }));
+  $$("[data-sort]", main).forEach((b) => b.addEventListener("click", () => { S.ui.trackerSort = { key: b.dataset.sort, dir: sort.key === b.dataset.sort ? -sort.dir : b.dataset.sort === "applied" ? -1 : 1 }; rerender(); }));
+  $("#trGroup")?.addEventListener("change", (e) => { S.ui.trackerGroup = e.target.value; ls.set("trackerGroup", e.target.value); rerender(); });
+  $$("[data-status]", main).forEach((el) => el.addEventListener("change", () => {
+    const x = S.tracker.items.find((y) => y.id === el.dataset.status);
+    if (!x) return;
+    x.status = el.value;
+    (x.history ||= []).push({ status: x.status, at: new Date().toISOString() });
+    if (x.status !== "saved" && !x.appliedAt) x.appliedAt = today();
+    save("tracker");
+    renderNav();
+    rerender();
+  }));
 
   $("#addApp").addEventListener("click", () => editApplication());
   $("#addRole").addEventListener("click", () => editApplication(null, { status: "working", startAt: today(), appliedAt: "", followUpAt: "" }));
@@ -3703,14 +3848,15 @@ view("tracker", "Tracker", (main) => {
       save("tracker"); toast(to === "working" ? "Marked as started" : "Marked as ended. It moved to Closed on the board."); rerender();
       return;
     }
+    if (e.target.closest("[data-status],[data-open]")) return;
     const a = e.target.closest("[data-app]");
     if (a) editApplication(S.tracker.items.find((x) => x.id === a.dataset.app));
   });
   main.addEventListener("keydown", (e) => { const a = e.target.closest("[data-app]"); if (a && e.key === "Enter" && e.target === a) editApplication(S.tracker.items.find((x) => x.id === a.dataset.app)); });
   $("#csvBtn").addEventListener("click", () => {
-    const cols = ["company", "role", "status", "month", "type", "salary", "appliedAt", "startAt", "endAt", "followUpAt", "archived", "url", "contacts", "notes"];
+    const cols = ["company", "role", "platform", "status", "month", "type", "salary", "appliedAt", "startAt", "endAt", "followUpAt", "archived", "url", "contacts", "notes"];
     const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    download(`applications-${today()}.csv`, [cols.join(","), ...all.map((t) => cols.map((c) => q(c === "month" ? monthOf(t) : c === "archived" ? (t.archived ? "yes" : "") : t[c])).join(","))].join("\n"), "text/csv");
+    download(`applications-${today()}.csv`, [cols.join(","), ...all.map((t) => cols.map((c) => q(c === "platform" ? appPlatform(t) : c === "month" ? monthOf(t) : c === "archived" ? (t.archived ? "yes" : "") : t[c])).join(","))].join("\n"), "text/csv");
   });
 });
 
@@ -3907,10 +4053,10 @@ function localAiHTML(pv, s, keyField) {
     <details style="margin-bottom:10px"><summary class="small" style="cursor:pointer"><b>Just installed Ollama? Do this</b></summary>
       <ol class="steps small"><li>Make sure Ollama is running (its llama icon is in your system tray). It starts a local server on its own.</li>
         <li>Download a model. Open Command Prompt or PowerShell and run <code class="mono">ollama pull llama3.1:8b</code> (about 5 GB; needs roughly 8 GB of free memory). On a weaker computer try <code class="mono">llama3.2:3b</code>, but expect weaker results.</li>
-        <li>Back here: press <b>Ollama</b> below, then <b>Test connection &amp; find models</b>, then <b>Save settings</b>.</li></ol></details>
+        <li>Back here: press <b>Ollama</b> below, and pick your model from the list.</li></ol></details>
     <div class="row" style="margin-bottom:8px"><span class="small muted">Quick fill:</span><button type="button" class="btn small" data-preset="http://localhost:11434/v1">Ollama</button><button type="button" class="btn small" data-preset="http://localhost:1234/v1">LM Studio</button><button type="button" class="btn small" data-preset="http://localhost:8080/v1">llama.cpp</button><button type="button" class="btn small" data-preset="http://localhost:1337/v1">Jan</button></div>
     <div class="field"><label>Server address</label><input type="text" name="localBaseUrl" value="${esc(s.localBaseUrl)}" placeholder="http://localhost:11434/v1"></div>
-    <div class="field"><label>Model</label><div class="row" style="flex-wrap:nowrap"><input type="text" name="localModel" value="${esc(s.localModel)}" list="localmodels" placeholder="llama3.1:8b" style="max-width:320px"><datalist id="localmodels"></datalist><button type="button" class="btn small" id="localTest">Test connection &amp; find models</button></div><div id="localStatus" class="small" style="margin-top:6px" role="status"></div></div>
+    <div class="field"><label>Model</label><div class="row" style="flex-wrap:nowrap"><select name="localModel" style="max-width:320px"><option value="${esc(s.localModel)}">${esc(s.localModel || "No model chosen yet")}</option></select><button type="button" class="btn small" id="localTest">Refresh list</button></div><div class="hint">Lists the models installed on this computer. The one you pick is used for every AI button and is saved right away.</div><div id="localStatus" class="small" style="margin-top:6px" role="status"></div></div>
     ${keyField("localApiKey", "Key <span class='hint'>only if your server asks for one</span>", "")}
     <div class="notice warn small"><div class="grow"><b>What to expect.</b> Small local models are slower and less careful than Claude. For evaluation and tailoring, use a 7B+ model (for example Llama 3.1 8B or Qwen 2.5 7B, or bigger). With <b>Ollama</b>, Career Copilot makes the model follow the exact answer format and sets the context size itself. With <b>LM Studio</b> and others, raise the model's <b>context length</b> to 16k or more.</div></div>
     <div class="notice info small"><div class="grow">Local models can't browse, so <b>Company check</b>, the <b>AI web search</b> job source and the <b>AI web hunt</b> use the search provider below, then your local model reads the results. They work with no key (DuckDuckGo).</div></div>
@@ -3921,19 +4067,18 @@ view("settings", "Settings", async (main) => {
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in the data folder (settings.json) and are never shown back in full.</span>`)}<div class="loading"><div class="spinner"></div>Loading…</div>`;
   let s;
   try { s = await api("GET", "/api/state/settings"); await refreshStatus().catch(() => {}); } catch (e) { main.innerHTML = errorHTML(e); return; }
-  const MULTI = ["rapidApiKey", "braveApiKey", "tavilyApiKey", "serperApiKey", "joobleApiKey", "findworkApiKey"];
-  const moreKeys = (k, label) => {
-    if (!MULTI.includes(k) || !s[`${k}Set`]) return "";
-    const extra = (s.extraKeys || {})[k] || [];
-    return `<div class="morekeys">${extra.length ? `<details class="keylist"><summary>${extra.length + 1} keys saved. They're used in this order; when one runs out the next is tried</summary><ul><li><code>${esc(s[k])}</code> <span class="badge">main</span></li>${extra.map((m, i) => `<li><code>${esc(m)}</code><button type="button" class="linkbtn" data-keyrm="${k}:${i}">Remove</button></li>`).join("")}</ul></details>` : ""}
-      <button type="button" class="linkbtn plain" data-keyadd="${k}">＋ Add another key</button>
-      <div class="row addkey" data-addrow="${k}" hidden><input type="password" data-addinput="${k}" autocomplete="off" placeholder="Paste another key"><button type="button" class="btn small primary" data-keysave="${k}">Add</button></div></div>`;
-  };
-  const keyField = (k, label, hint, href) => `<div class="field"><div class="keyhead"><label>${label} ${href ? `<a class="hint" href="${href}" target="_blank" rel="noopener">get one ↗</a>` : ""}</label>${s[`${k}Set`] && !s[`${k}FromEnv`] ? `<button type="button" class="linkbtn" data-clear="${k}">Remove</button>` : ""}</div>
-    <input type="password" name="${k}" autocomplete="off" placeholder="${s[`${k}Set`] ? `Saved: ${esc(s[k])}${s[`${k}FromEnv`] ? " (from .env)" : ""}` : "Not set"}">${moreKeys(k, label)}${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+  // Fields whose keys are managed (several of them, with usage) on the Connected APIs page.
+  const POOLED = /^(rapidApiKey|openwebninjaApiKey|braveApiKey|tavilyApiKey|serperApiKey|tinyfishApiKey|joobleApiKey|findworkApiKey|apifyApiKey|prospeoApiKey|anthropicApiKey|(deepseek|openai|gemini|openrouter|groq|mistral|xai|custom)ApiKey)$/;
+  const keyField = (k, label, hint, href) => `<div class="field"><div class="keyhead"><label>${label} ${href ? `<a class="hint" href="${href}" target="_blank" rel="noopener">get one ↗</a>` : ""}</label>${s[`${k}Set`] && POOLED.test(k) ? `<a class="small" href="#/apis">Manage keys</a>` : s[`${k}Set`] && !s[`${k}FromEnv`] ? `<button type="button" class="linkbtn" data-clear="${k}">Remove</button>` : ""}</div>
+    <input type="password" name="${k}" autocomplete="off" placeholder="${s[`${k}Set`] ? `Saved: ${esc(s[k])}${s[`${k}FromEnv`] ? " (from .env)" : ""}` : "Not set"}">${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
   const theme = ls.get("theme", "system");
   main.innerHTML = `${pageHead("Settings", `<span class="one-line">Keys stay on this computer in data/settings.json and are never shown back in full.</span>`)}
   <form id="setForm" class="stack" autocomplete="off">
+    <div class="card"><h2>Connected APIs</h2><p class="small muted" style="margin:0">Add several keys per service, see how much is used and switch between them on the <a href="#/apis">Connected APIs</a> page.</p></div>
+    <div class="card"><h2>Program</h2>
+      <div class="field"><label for="openScreen">Open on</label><select name="openScreen" id="openScreen" style="max-width:380px"><option value="auto" ${(s.openScreen || "auto") === "auto" ? "selected" : ""}>Second monitor if I have one (default)</option><option value="primary" ${s.openScreen === "primary" ? "selected" : ""}>Main monitor</option>${/^\d+$/.test(s.openScreen) ? `<option value="${esc(s.openScreen)}" selected>Monitor ${esc(s.openScreen)}</option>` : ""}</select><div class="hint" id="screenHint">Used the next time the program starts.</div></div>
+      <label class="check" style="margin:0 0 6px"><input type="checkbox" name="autoQuit" ${s.autoQuit === false ? "" : "checked"}>Close the program when I close its browser tab</label>
+      <div class="hint">It quits a few seconds after the last tab closes, so you don't have to close the black window too. Reloading or opening a second tab won't close it. It never closes other programs.</div></div>
     <div class="card"><h2>Follow-up reminders</h2>
       <p class="small muted">After you mark a job as applied, a one-time "Follow up" reminder shows on it in the Tracker. Clear it and it stays cleared.</p>
       <label class="check" style="margin:0 0 12px"><input type="checkbox" name="followUpReminders" id="fuOn" ${s.followUpReminders === false ? "" : "checked"}>Show follow-up reminders</label>
@@ -3993,7 +4138,7 @@ view("settings", "Settings", async (main) => {
       <textarea name="customSites" style="min-height:110px" placeholder="motionographer.com&#10;workingnotworking.com&#10;studioname.com/careers">${esc((s.customSites || []).join("\n"))}</textarea>
       <div class="hint">The AI web search and the AI web hunt look at these first, using your queries. Company boards (Greenhouse, Lever, Ashby) are listed above.</div></div>
   </div>
-    <div class="row"><button class="btn primary" type="submit">Save settings</button></div>
+    <div class="row"><button class="btn primary" type="submit">Save settings</button><span class="small muted">Changes save automatically.</span><span class="small" id="setSaved" role="status" style="color:var(--good)"></span></div>
   </form>
 
   <div class="card" style="margin-top:14px"><h2>Appearance</h2><div class="seg" role="radiogroup">${["system", "light", "dark"].map((t) => `<label><input type="radio" name="theme" value="${t}" ${theme === t ? "checked" : ""}>${t[0].toUpperCase() + t.slice(1)}</label>`).join("")}</div></div>
@@ -4034,22 +4179,65 @@ view("settings", "Settings", async (main) => {
   };
   drawData();
   const form = $("#setForm");
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
+  const collect = () => {
     const fd = new FormData(form);
     const body = { apifyJobActor: (fd.get("apifyJobActor") || "").trim(), apifyCompanyActor: (fd.get("apifyCompanyActor") || "").trim(), aiProvider: fd.get("aiProvider"), model: fd.get("model"), useFallbacks: !!fd.get("useFallbacks"), followUpDays: Number(fd.get("followUpDays")) || 5, followUpReminders: !!fd.get("followUpReminders"), jsearchPages: Number(fd.get("jsearchPages")) || 1, searchProviders: $$("[data-srow]", form).filter((r) => $("input[name=searchUse]", r).checked).map((r) => r.dataset.srow), disabledSources: $$("input[name=srcUse]", form).filter((c) => !c.checked).map((c) => c.value), customSites: fd.get("customSites") || "", usajobsEmail: fd.get("usajobsEmail"), greenhouseBoards: fd.get("greenhouseBoards"), leverBoards: fd.get("leverBoards"), ashbyBoards: fd.get("ashbyBoards") };
+    if (fd.get("openScreen")) body.openScreen = fd.get("openScreen");
+    body.autoQuit = !!fd.get("autoQuit");
     const compat = (S.status.providers || []).filter((pv) => pv.id !== "claude");
     for (const pv of compat) { const m = fd.get(`${pv.id}Model`); if (m !== null) body[`${pv.id}Model`] = m; }
     for (const id of ["custom", "local"]) if (fd.get(`${id}BaseUrl`) !== null) body[`${id}BaseUrl`] = fd.get(`${id}BaseUrl`);
     for (const k of ["anthropicApiKey", ...compat.map((pv) => `${pv.id}ApiKey`), "joobleApiKey", "findworkApiKey", "rapidApiKey", "usajobsKey", "braveApiKey", "tavilyApiKey", "serperApiKey", "prospeoApiKey", "apifyApiKey"]) if (fd.get(k)) body[k] = fd.get(k);
+    return body;
+  };
+  // Every change is stored the moment it's made, so nothing is lost by leaving the page without pressing a button.
+  let chain = Promise.resolve();
+  const persist = () => {
+    const body = collect();
+    chain = chain.then(async () => {
+      try {
+        const saved = await api("PUT", "/api/state/settings", body);
+        Object.assign(s, saved);
+        for (const el of $$('input[type="password"][name]', form)) if (body[el.name] && el.value === body[el.name]) { el.value = ""; el.placeholder = `Saved: ${saved[el.name]}`; }
+        await refreshStatus();
+        S.ui.searchForm = null;
+        renderNav();
+        $("#setSaved").textContent = "Saved ✓";
+      } catch (err) { toast(`Couldn't save: ${err.message}`, "bad"); }
+    });
+    return chain;
+  };
+  form.addEventListener("change", (e) => { if (e.target.name) persist(); });
+  form.addEventListener("submit", async (e) => { e.preventDefault(); await persist(); toast("Settings saved"); rerender(); });
+  // Fill the model dropdown with what's installed, keeping the saved choice selected.
+  const loadLocalModels = async () => {
+    const out = $("#localStatus");
+    if (!out || !form.localBaseUrl.value.trim()) return;
+    out.className = "small muted"; out.style.color = "";
+    out.textContent = "Looking for your local AI…";
     try {
-      await api("PUT", "/api/state/settings", body);
-      await refreshStatus();
-      S.ui.searchForm = null;
-      toast("Settings saved");
-      rerender();
-    } catch (err) { toast(err.message, "bad"); }
-  });
+      const r = await api("POST", "/api/local/models", { baseUrl: form.localBaseUrl.value, apiKey: form.localApiKey?.value || "" });
+      const saved = form.localModel.value;
+      const missing = saved && !r.models.includes(saved);
+      form.localModel.innerHTML = [...(missing ? [saved] : []), ...r.models].map((m) => `<option value="${esc(m)}">${esc(m)}${m === saved && missing ? " (not installed)" : ""}</option>`).join("") || `<option value="">No models installed</option>`;
+      form.localModel.value = saved || r.models[0] || "";
+      out.className = "small";
+      out.style.color = r.models.length && !missing ? "var(--good)" : "var(--warn)";
+      out.textContent = !r.models.length ? "Connected, but no models are installed yet. In Ollama, run: ollama pull llama3.1:8b" : missing ? `${saved} isn't installed on this server. Pick one from the list.` : `Connected. ${r.models.length} model${r.models.length > 1 ? "s" : ""} installed.`;
+      if (!saved && r.models.length) persist();
+    } catch (err) { out.className = "small"; out.style.color = "var(--bad)"; out.textContent = err.message; }
+  };
+  if (s.aiProvider === "local") loadLocalModels();
+  api("GET", "/api/screens").then((r) => {
+    const sel = $("#openScreen"), hint = $("#screenHint");
+    if (!sel) return;
+    if (!r.supported) { hint.textContent = "Choosing a monitor works on Windows. On this computer the browser decides."; return; }
+    const value = sel.value;
+    sel.innerHTML = [["auto", "Second monitor if I have one (default)"], ["primary", "Main monitor"], ...r.screens.map((x) => [String(x.n), `Monitor ${x.n}${x.primary ? " (main)" : ""} · ${x.w}×${x.h}`])].map(([v, n]) => `<option value="${v}">${esc(n)}</option>`).join("");
+    sel.value = value;
+    if (sel.value !== value) sel.value = "auto";
+    if (r.screens.length < 2) hint.textContent = "Only one monitor is connected right now, so it opens there.";
+  }).catch(() => {});
   main.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("[data-addinput]")) { e.preventDefault(); main.querySelector(`[data-keysave="${e.target.dataset.addinput}"]`).click(); } });
   main.addEventListener("click", async (e) => {
     const ka = e.target.closest("[data-keyadd]");
@@ -4067,30 +4255,17 @@ view("settings", "Settings", async (main) => {
     if (mv) {
       const row = mv.closest("[data-srow]"), dir = Number(mv.dataset.smove);
       const sib = dir < 0 ? row.previousElementSibling : row.nextElementSibling;
-      if (sib) dir < 0 ? sib.before(row) : sib.after(row);
+      if (sib) { dir < 0 ? sib.before(row) : sib.after(row); persist(); }
     }
     const preset = e.target.closest("[data-preset]");
-    if (preset) { form.localBaseUrl.value = preset.dataset.preset; $("#localStatus").textContent = ""; }
-    if (e.target.id === "localTest") {
-      const out = $("#localStatus");
-      out.className = "small muted";
-      out.textContent = "Looking for your local AI…";
-      try {
-        const r = await api("POST", "/api/local/models", { baseUrl: form.localBaseUrl.value, apiKey: form.localApiKey?.value || "" });
-        $("#localmodels").innerHTML = r.models.map((m) => `<option value="${esc(m)}">`).join("");
-        if (!r.models.length) { out.className = "small"; out.style.color = "var(--warn)"; out.textContent = "Connected, but no models are installed yet. In Ollama, run: ollama pull llama3.1:8b"; }
-        else {
-          if (!form.localModel.value || !r.models.includes(form.localModel.value)) form.localModel.value = r.models[0];
-          out.style.color = "var(--good)";
-          out.textContent = `Connected. ${r.models.length} model${r.models.length > 1 ? "s" : ""} found: ${r.models.slice(0, 6).join(", ")}${r.models.length > 6 ? "…" : ""}. Save settings to use it.`;
-        }
-      } catch (err) { out.style.color = "var(--bad)"; out.textContent = err.message; }
-    }
-    if (e.target.id === "resetBoards") { for (const k of ["greenhouse", "lever", "ashby"]) form[`${k}Boards`].value = (s.defaultBoards[k] || []).join("\n"); toast("Defaults filled in. Save to apply."); }
+    if (preset) { form.localBaseUrl.value = preset.dataset.preset; await loadLocalModels(); persist(); }
+    if (e.target.id === "localTest") await loadLocalModels();
+    if (e.target.id === "resetBoards") { for (const k of ["greenhouse", "lever", "ashby"]) form[`${k}Boards`].value = (s.defaultBoards[k] || []).join("\n"); toast("Defaults restored"); persist(); }
   });
   main.addEventListener("change", (e) => {
     if (e.target.name === "theme") { ls.set("theme", e.target.value); applyTheme(); }
     if (e.target.name === "aiProvider") $$("[data-prov]", main).forEach((el) => (el.hidden = el.dataset.prov !== e.target.value));
+    if ((e.target.name === "aiProvider" && e.target.value === "local") || e.target.name === "localBaseUrl") loadLocalModels();
   });
 });
 
@@ -4102,8 +4277,26 @@ function applyTheme() {
 }
 const isDark = () => document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
 
+// Tells the program this tab is open, so it can close itself once the last one is closed.
+function announceTab() {
+  const id = uid();
+  const beat = () => fetch("/api/heartbeat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }), keepalive: true }).catch(() => {});
+  beat();
+  setInterval(beat, 10000);
+  if (window.EventSource) new EventSource("/api/live");
+  window.addEventListener("pageshow", beat);
+  window.addEventListener("pagehide", () => navigator.sendBeacon?.("/api/bye", new Blob([JSON.stringify({ id })], { type: "application/json" })));
+}
+
+const shared = { view, $, $$, esc, api, toast, pageHead, rerender, S, uid, save, today, trackJob, activeFocus, refreshStatus, fmtDate, dialog, ls };
+setupLinkedIn(shared);
+setupApis(shared);
+setupAnswers({ ...shared, activeResume: () => activeResume(), jobPickerHTML: (...a) => jobPickerHTML(...a), bindJobPicker: (...a) => bindJobPicker(...a), hasJob: () => hasJob(), jobForAI: () => jobForAI() });
+const inbox = setupInbox({ ...shared, renderNav: () => renderNav(), STATUS_LABEL });
+
 async function boot() {
   applyTheme();
+  announceTab();
   $("#themeBtn").addEventListener("click", () => { ls.set("theme", isDark() ? "light" : "dark"); applyTheme(); });
   if (ls.get("navHidden", false)) document.body.classList.add("nav-hidden");
   $("#menuBtn").addEventListener("click", () => {
@@ -4130,6 +4323,7 @@ async function boot() {
     $("#main").innerHTML = errorHTML(e);
     return;
   }
+  inbox.load();
   window.addEventListener("hashchange", () => { render(); $("#main").focus({ preventScroll: true }); window.scrollTo(0, 0); });
   render();
 }

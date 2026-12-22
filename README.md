@@ -44,7 +44,19 @@ browser UI. Built for motion designers first, and works for any field.
 - **Cover letters and interview prep**, written from your profile and voice samples.
 - **Tracker**: every job you applied to, saved → applied → interviewing → offer, with
   follow-up reminders, how many you've sent and heard back from, and your leads at each
-  company. "I applied" on any job card records it in one click.
+  company. Each one shows the platform you applied on (worked out from the link, or set by you) and a
+  company icon; filter by platform, group the table by platform or status, and change a status in place.
+  "I applied" on any job card records it in one click.
+- **LinkedIn** (through your Apify key): search jobs, people, a company's employees, company pages,
+  posts and profiles, without signing in to your account.
+- **Email inbox**: connect your mailbox (read-only IMAP with an app password) to collect openings from the
+  job alerts you subscribe to and replies about your applications. Nothing is sent, moved or marked, and
+  the tracker changes only when you press the button.
+- **About me & answers**: record facts about yourself and samples of your writing, get application
+  questions drafted in your voice, and save the answers. The same facts feed your cover letters.
+- **Connected APIs**: every service you have a key for, with usage, several keys each, which one is in
+  use, and automatic switching when one runs out.
+- **Search everything** (Ctrl+K): applications, resumes, contacts, documents and saved answers.
 
 Every AI output is editable, and nothing is ever sent for you. The AI has honesty rules: it
 won't invent experience. Where a number would help, it leaves a placeholder like
@@ -96,6 +108,11 @@ its own Node runtime inside. Double-click it and the browser opens. Your data is
 Desktop in a folder called Career Copilot). The older `scripts/package-windows.sh` builds a
 zip with a folder instead. Windows will say "Windows protected your PC" the first time
 because the file isn't signed: click More info, then Run anyway.
+
+## Window, monitor and closing
+
+Settings → Program chooses which monitor the app opens on (Windows; the second monitor by default) and
+whether the app quits when you close its tab. Settings save as you change them.
 
 ## Keys
 
@@ -162,7 +179,7 @@ Add studios you'd like to work at; the board name is the last part of their care
 
 - **Pick the search per task.** When your AI isn't Claude, Company check, cover letter research, finding people and the web hunt each show a "Search with" row. It lists only the providers that are ready (a key saved, or DuckDuckGo). Tick one to use only it, or several: if the first fails or runs out, the next is tried. Your choice is remembered.
 - **RapidAPI Web Search.** A RapidAPI key also works as a search provider (Google results). Subscribe to the "Real-Time Web Search" API on RapidAPI first; the same key is used.
-- **More than one key of a kind.** In Settings, "＋ Add another key" under a RapidAPI, Brave, Tavily, Serper, Jooble or Findwork key. They are used in order, and when one runs out the next takes over. The JSearch usage card shows each key's requests left.
+- **More than one key of a kind.** On the **Connected APIs** page, add as many keys as you like per service, pick which one is in use, or turn one off. When one runs out the next takes over. Services include Apify, OpenWeb Ninja and RapidAPI (JSearch), TinyFish, Brave, Tavily, Serper, Prospeo and the AI providers.
 - **Company website.** On Cover letters and Company check, paste the company's address. The app reads its home page and its About / Values / Culture pages itself, uses them alongside the web research, and falls back to them alone if search fails. "Use only this website" skips web search entirely.
 
 ## Networking
@@ -222,6 +239,8 @@ posting uses it, and which line of your resume matched.
 - The server only listens on `127.0.0.1`, so other devices on your network can't reach it.
   It rejects requests from other websites.
 - API keys are never sent back to the browser, only a masked version (`sk-a••••7890`).
+- Your email password is stored in the data folder like your API keys. The Inbox keeps only the job
+  openings and replies it finds, not your messages.
 - Text goes to your chosen AI provider (Anthropic or DeepSeek) only when you press an AI button. Job searches call the job boards
   directly from your computer.
 
