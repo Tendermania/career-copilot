@@ -28,6 +28,7 @@ import { runTool } from "./lib/litools.js";
 import { withKeys } from "./lib/keypool.js";
 import { SERVICES, keyList } from "./lib/services.js";
 import { PRESETS, suggestFromText, toFocus } from "./lib/focus.js";
+import * as mail from "./lib/mail.js";
 import { searchHidden, aiToJobs, HIDDEN_SOURCES } from "./lib/hidden.js";
 
 loadDotEnv();
@@ -432,6 +433,13 @@ route("POST", /^\/api\/apis\/check$/, async () => ({ services: await apiStatus({
 route("POST", /^\/api\/linkedin\/(\w+)$/, async (req, m, body) => {
   try { return await runTool(m[1], body); } catch (e) { throw e instanceof ApifyError ? fail(e.status, e.message, e.code) : e; }
 });
+
+// Email: a read-only look at your inbox for job alerts and replies.
+route("GET", /^\/api\/mail$/, () => mail.publicMail());
+route("POST", /^\/api\/mail\/account$/, (req, m, body) => { mail.saveAccount(body); return mail.publicMail(); });
+route("DELETE", /^\/api\/mail\/account$/, () => { mail.forgetAccount(); return mail.publicMail(); });
+route("POST", /^\/api\/mail\/check$/, async () => { const r = await mail.checkMail(); return { ...mail.publicMail(), ...r }; });
+route("POST", /^\/api\/mail\/done$/, (req, m, body) => { mail.markFind(String(body.id || "")); return mail.publicMail(); });
 
 route("GET", /^\/api\/screens$/, () => ({ screens: desktop.listScreens(), supported: process.platform === "win32" }));
 route("POST", /^\/api\/heartbeat$/, (req, m, body) => { desktop.ping(body); return { ok: true }; });
@@ -1002,6 +1010,7 @@ server.once("listening", () => {
   const a = aiStatus(s);
   console.log(a.ready ? `AI: ${a.label}, ${a.model}${a.provider === "claude" && s.useFallbacks ? " (server-side fallbacks on)" : ""}` : `AI: no ${a.label} API key yet. Add one in Settings to turn on AI features.`);
   show(url);
+  mail.startMailWatch();
   desktop.watchTabs({ enabled: () => process.env.CC_AUTOQUIT !== "0" && settings().autoQuit !== false });
 });
 server.listen(PORTS[0], HOST);

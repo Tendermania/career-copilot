@@ -5,6 +5,7 @@ import { LEVELS, levelOf, passesLevel, maxLevelFromText } from "./level.js";
 // ================= Utilities =================
 import { setupApis } from "./apis.js";
 import { setupLinkedIn } from "./linkedin.js";
+import { setupInbox } from "./inbox.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -768,6 +769,7 @@ function saveDocument(type, title, data, jobRef = S.ui.job) {
 
 // ================= Router / navigation =================
 const ICONS = {
+  inbox: '<path d="M4 13l2.500-8h11l2.500 8M4 13v6h16v-6M4 13h5l1 2.500h4l1-2.500h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   linkedin: '<rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 10.5V17M8 7.2v.1M12 17v-6.5M12 13c0-1.6 1-2.5 2.4-2.5S16.5 11.400 16.500 13v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   apis: '<path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   interests: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
@@ -789,7 +791,7 @@ const ICONS = {
 const VIEWS = {};
 const NAV = [
   ["Overview", ["dashboard", "profile", "interests", "resumes"]],
-  ["Apply", ["evaluate", "ats", "jobs", "linkedin", "companies", "targets"]],
+  ["Apply", ["evaluate", "ats", "jobs", "linkedin", "inbox", "companies", "targets"]],
   ["Reach out", ["networking", "cover", "interview"]],
   ["Manage", ["tracker", "library", "apis", "settings"]],
 ];
@@ -801,7 +803,7 @@ function renderNav() {
   const cur = currentRoute().id;
   const due = S.tracker.items.filter(isFollowUpDue).length;
   const leadsDue = S.leads.items.filter(isLeadDue).length;
-  $("#sidebar").innerHTML = NAV.map(([g, ids]) => `<div class="nav-group">${g}</div>${ids.map((id) => `<a href="#/${id}" ${id === cur ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>${VIEWS[id].title}${id === "tracker" && due ? `<span class="badge warn">${due}</span>` : ""}${id === "networking" && leadsDue ? `<span class="badge warn">${leadsDue}</span>` : ""}<span class="badge accent" data-busy="${id}" hidden>…</span></a>`).join("")}`).join("");
+  $("#sidebar").innerHTML = NAV.map(([g, ids]) => `<div class="nav-group">${g}</div>${ids.map((id) => `<a href="#/${id}" ${id === cur ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>${VIEWS[id].title}${id === "tracker" && due ? `<span class="badge warn">${due}</span>` : ""}${id === "inbox" && inbox.count() ? `<span class="badge accent">${inbox.count()}</span>` : ""}${id === "networking" && leadsDue ? `<span class="badge warn">${leadsDue}</span>` : ""}<span class="badge accent" data-busy="${id}" hidden>…</span></a>`).join("")}`).join("");
   $("#sidebar").insertAdjacentHTML("beforeend", `<div class="version">v${esc(S.status.version || "")} · ${esc(S.status.build || "")}</div>`);
   updateNavBusy();
   const fp = $("#focusPill");
@@ -4287,6 +4289,7 @@ function announceTab() {
 const shared = { view, $, $$, esc, api, toast, pageHead, rerender, S, uid, save, today, trackJob, activeFocus, refreshStatus, fmtDate, dialog, ls };
 setupLinkedIn(shared);
 setupApis(shared);
+const inbox = setupInbox({ ...shared, renderNav: () => renderNav(), STATUS_LABEL });
 
 async function boot() {
   applyTheme();
@@ -4317,6 +4320,7 @@ async function boot() {
     $("#main").innerHTML = errorHTML(e);
     return;
   }
+  inbox.load();
   window.addEventListener("hashchange", () => { render(); $("#main").focus({ preventScroll: true }); window.scrollTo(0, 0); });
   render();
 }
