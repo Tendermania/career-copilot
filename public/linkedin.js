@@ -1,5 +1,5 @@
 // LinkedIn search tools (through Apify), and a search box over everything already saved in the app.
-export function setupLinkedIn({ view, $, $$, esc, api, toast, pageHead, rerender, S, uid, save, today, trackJob, activeFocus }) {
+export function setupLinkedIn({ view, $, $$, esc, api, toast, pageHead, rerender, S, uid, save, today, trackJob, activeFocus, tailorFor }) {
   const TOOLS = [
     ["jobs", "Jobs", "Search LinkedIn job posts.", [["query", "Job title or keywords", "motion designer"], ["location", "Location", "United States"], ["days", "Posted within", [["7", "Past week"], ["1", "Past 24 hours"], ["30", "Past month"], ["", "Any time"]]], ["remote", "Remote only", "checkbox"]]],
     ["people", "People", "Find recruiters, art directors or anyone else by title.", [["query", "Keywords", "motion design"], ["titles", "Job titles (comma separated)", "Creative Director, Recruiter"], ["location", "Location", ""]]],
@@ -15,7 +15,7 @@ export function setupLinkedIn({ view, $, $$, esc, api, toast, pageHead, rerender
   const link = (url, text = "Open ↗") => (/^https?:\/\//.test(url || "") ? `<a class="btn small ghost" href="${esc(url)}" target="_blank" rel="noopener">${text}</a>` : "");
 
   const RENDER = {
-    jobs: (j, i) => `<div class="li-row">${avatar(j.company, j.logo)}<div class="grow"><b>${esc(j.title)}</b><div class="small muted">${[j.company, j.location, j.salary, j.postedAt && String(j.postedAt).slice(0, 10), j.applicants && `${j.applicants} applicants`].filter(Boolean).map(esc).join(" · ")}</div>${j.description ? `<details class="small"><summary>Description</summary><p style="white-space:pre-wrap">${esc(j.description)}</p></details>` : ""}</div><div class="row">${link(j.url)}<button class="btn small" data-save="${i}">Save</button><button class="btn small primary" data-applied="${i}">I applied</button></div></div>`,
+    jobs: (j, i) => `<div class="li-row">${avatar(j.company, j.logo)}<div class="grow"><b>${esc(j.title)}</b><div class="small muted">${[j.company, j.location, j.salary, j.postedAt && String(j.postedAt).slice(0, 10), j.applicants && `${j.applicants} applicants`].filter(Boolean).map(esc).join(" · ")}</div>${j.description ? `<details class="small"><summary>Description</summary><p style="white-space:pre-wrap">${esc(j.description)}</p></details>` : ""}</div><div class="row">${link(j.url)}<button class="btn small primary" data-tailor="${i}">Tailor resume</button><button class="btn small" data-save="${i}">Save</button><button class="btn small" data-applied="${i}">I applied</button></div></div>`,
     people: (p, i) => `<div class="li-row">${avatar(p.name, p.photo)}<div class="grow"><b>${esc(p.name)}</b><div class="small muted">${[p.headline, p.location].filter(Boolean).map(esc).join(" · ")}</div></div><div class="row">${link(p.url, "Profile ↗")}<button class="btn small" data-lead="${i}">Add to contacts</button></div></div>`,
     company: (c) => `<div class="li-row">${avatar(c.name, c.logo)}<div class="grow"><b>${esc(c.name)}</b> <span class="small muted">${[c.industry, c.location, c.size && `${c.size}+ people`, c.followers && `${c.followers.toLocaleString()} followers`].filter(Boolean).map(esc).join(" · ")}</span>${c.tagline ? `<div>${esc(c.tagline)}</div>` : ""}<p class="small" style="white-space:pre-wrap">${esc(c.about)}</p></div><div class="row">${link(c.website, "Website ↗")}${link(c.url, "LinkedIn ↗")}</div></div>`,
     posts: (p) => `<div class="li-row"><div class="grow"><div class="small muted">${[p.author, p.at && String(p.at).slice(0, 10), p.likes && `${p.likes} likes`].filter(Boolean).map(esc).join(" · ")}</div><div style="white-space:pre-wrap">${esc(p.text)}</div></div><div class="row">${link(p.url)}</div></div>`,
@@ -42,7 +42,7 @@ export function setupLinkedIn({ view, $, $$, esc, api, toast, pageHead, rerender
       if (Array.isArray(ph)) return `<div class="field"><label>${label}</label><select name="${name}">${ph.map(([v, t]) => `<option value="${v}" ${value === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>`;
       return `<div class="field"><label>${label}</label><input type="text" name="${name}" value="${esc(value)}" placeholder="${esc(ph)}"></div>`;
     };
-    main.innerHTML = `${pageHead("LinkedIn", `Searches public LinkedIn pages through Apify, without signing in to your account. Each search spends a little of your Apify credit (<a href="#/apis">see usage</a>).`)}
+    main.innerHTML = `${pageHead("LinkedIn", `Searches public LinkedIn pages through Apify, without signing in to your account. Each search spends a little of your Apify credit (<a href="#/settings?sub=scraping">see usage</a>).`)}
       <div class="tabs" role="tablist">${TOOLS.map(([id, label]) => `<button role="tab" aria-selected="${id === tool}" data-tool="${id}">${label}</button>`).join("")}</div>
       <form class="card" id="liForm"><p class="small muted" style="margin-top:0">${blurb}</p><div class="grid cols-2">${fields.map(field).join("")}
         ${["jobs", "people", "employees", "posts"].includes(tool) ? `<div class="field"><label>How many</label><select name="limit">${[10, 20, 30, 50].map((n) => `<option ${n === (last?.params?.limit || 20) ? "selected" : ""}>${n}</option>`).join("")}</select></div>` : ""}</div>
@@ -79,9 +79,10 @@ export function setupLinkedIn({ view, $, $$, esc, api, toast, pageHead, rerender
     out.addEventListener("click", (e) => {
       const r = results[tool];
       if (e.target.id === "liFresh") return search({ ...r.params, fresh: true });
-      const b = e.target.closest("[data-save],[data-applied],[data-lead]");
+      const b = e.target.closest("[data-save],[data-applied],[data-lead],[data-tailor]");
       if (!b) return;
       if (b.dataset.lead != null) return addContact(r.list[Number(b.dataset.lead)]);
+      if (b.dataset.tailor != null) { const x = r.list[Number(b.dataset.tailor)]; return tailorFor({ ...x, applyUrl: x.url }); }
       const j = r.list[Number(b.dataset.save ?? b.dataset.applied)];
       const status = b.dataset.save != null ? "saved" : "applied";
       trackJob({ ...j, id: `li:${j.url || `${j.company}|${j.title}`}`, applyUrl: j.url }, status, { platform: "LinkedIn", logo: j.logo || "" });
@@ -100,7 +101,7 @@ export function setupLinkedIn({ view, $, $$, esc, api, toast, pageHead, rerender
     for (const r of S.resumes.items) if (hit(r.name, r.text)) out.push({ type: "Resume", title: r.name, sub: "", hash: "#/resumes", resume: r.id });
     for (const l of S.leads.items) if (hit(l.name, l.title, l.company, l.notes)) out.push({ type: "Contact", title: l.name, sub: [l.title, l.company].filter(Boolean).join(" at "), hash: "#/networking" });
     for (const d of S.documents?.items || []) if (hit(d.title, d.name, d.company, d.text, d.content)) out.push({ type: "Document", title: d.title || d.name || "Document", sub: d.company || "", hash: "#/library" });
-    for (const a of S.answers?.items || []) if (hit(a.question, a.answer)) out.push({ type: "Answer", title: a.question, sub: "", hash: "#/answers" });
+    for (const a of S.answers?.items || []) if (hit(a.question, a.answer)) out.push({ type: "Answer", title: a.question, sub: "", hash: "#/interests" });
     return out.slice(0, 30);
   }
 
@@ -114,8 +115,8 @@ export function setupLinkedIn({ view, $, $$, esc, api, toast, pageHead, rerender
     let found = [];
     const go = (m) => {
       dlg.close();
-      if (m.resume) { S.ui.resumeSel = m.resume; S.ui.resumeTab = null; }
-      if (m.q) { S.ui.trackerSearch = m.q; S.ui.trackerShow = "all"; S.ui.trackerMonth = ""; S.ui.trackerPlatform = ""; }
+      if (m.resume) { S.ui.resumeSel = m.resume; S.ui.resumeTab = null; S.ui.resTab = "my"; }
+      if (m.q) { S.ui.trackerSearch = m.q; S.ui.trackerTab = "all"; S.ui.trackerMonth = ""; S.ui.trackerPlatform = ""; }
       if (location.hash === m.hash) rerender();
       else location.hash = m.hash;
     };

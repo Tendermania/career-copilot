@@ -4,21 +4,21 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { dataLocation, moveDataDir, resetDataDir, loadDotEnv, read, write, remove, isAllowedKey, settings, keysFor, DEFAULT_BOARDS } from "./lib/store.js";
+import { dataLocation, moveDataDir, resetDataDir, loadDotEnv, migrateSettings, read, write, remove, isAllowedKey, settings, keysFor, DEFAULT_BOARDS } from "./lib/store.js";
 import { analyze } from "./lib/ats.js";
 import { findAiTells, findSkills, norm, AI_TELLS } from "./lib/text.js";
 import { parseConnections, referralCandidates, keepSourced, overview, buildContext, matchCompany, rankConnections, leadQuality, RELATIONSHIPS, LEAD_STATUSES } from "./lib/network.js";
 import { usageFor, keyId } from "./lib/usage.js";
-import { readCompanySite, readLinkedInPage, readJobPage } from "./lib/sitepage.js";
+import { readCompanySite, readLinkedInPage, readJobPage, readLogo } from "./lib/sitepage.js";
 import { stripHtml } from "./lib/text.js";
 import { linkedinJob, linkedinCompany, isLinkedIn, isLinkedInCompany, ApifyError } from "./lib/apify.js";
 import { fallbackTiers, findPeople, revealEmail, ProspeoError } from "./lib/prospeo.js";
 import { searchJobs, verifyPosting, pruneClosed, assess, SOURCE_INFO, AGENCY_DIRECTORY } from "./lib/jobs.js";
 import { experienceYears } from "./lib/fit.js";
 import { parseUpload, resumeToDocx, coverLetterToDocx, resumeToText } from "./lib/files.js";
-import { analyzeLayout, reconcileLayout, resolveContactLinks, textLines } from "./lib/layout.js";
+import { analyzeLayout, reconcileLayout, resolveContactLinks, joinSharedLines, textLines } from "./lib/layout.js";
 import { buildEvidence, evidenceForPrompt, verifyEvaluation } from "./lib/evidence.js";
-import { tasks, aiStatus, requireAi, listLocalModels } from "./lib/ai.js";
+import { tasks, aiStatus, requireAi, listLocalModels, pickLocalModel } from "./lib/ai.js";
 import { COMPAT, fieldsFor, providerList } from "./lib/providers.js";
 import { SEARCH_PROVIDERS, searchOrder, searchHealth, siteDomains, withSearchChoice } from "./lib/search.js";
 import { APP_DIR, IS_SEA, embedded } from "./lib/paths.js";
@@ -328,7 +328,8 @@ const contextFrom = (n) => buildContext({ ...n, targets: n.leadsStore.targets ||
 const routes = [];
 const route = (method, pattern, fn) => routes.push({ method, pattern, fn });
 
-route("GET", /^\/api\/status$/, () => {
+route("GET", /^\/api\/status$/, async () => {
+  await pickLocalModel();
   const s = settings();
   const r = read("resumes", { items: [] }) || { items: [] };
   return {
@@ -455,7 +456,12 @@ route("POST", /^\/api\/relayout$/, (req, m, body) => {
   if (!body.structured?.sections) throw fail(400, "Send {structured, text, layout?}.");
   const text = body.text || resumeToText(body.structured);
   const layout = body.layout?.sections ? body.layout : analyzeLayout(textLines(text));
-  return { structured: reconcileLayout(resolveContactLinks(body.structured, body.links), layout), layout, measured: !!body.layout?.sections };
+  // originalText: the wording of the upload a tailored copy came from, so lines it shared stay shared.
+  const originalText = body.originalText || text;
+  // "joined" is what was sent with only shared lines put back together, for tidying saved resumes.
+  const joined = joinSharedLines(structuredClone(body.structured), originalText);
+  const structured = joinSharedLines(reconcileLayout(resolveContactLinks(body.structured, body.links), layout), originalText);
+  return { structured, joined, layout, measured: !!body.layout?.sections };
 });
 
 // The uploaded file itself, kept so the original can be viewed and printed exactly as it was made.
@@ -573,6 +579,7 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
   const name = m[1];
   const fn = tasks[name];
   if (!fn) throw fail(404, `Unknown AI task "${name}".`);
+  await pickLocalModel();
   requireAi();
   const input = { ...body };
   if (!input.profile) input.profile = read("profile", {});
@@ -813,6 +820,8 @@ route("POST", /^\/api\/jobs\/search$/, async (req, m, body) => {
 });
 
 // Fill the tracker from a posting's address. Sites that publish structured job data need no AI; others are read by the AI.
+route("POST", /^\/api\/logo$/, async (req, m, body) => ({ data: await readLogo(body.url).catch((e) => { throw fail(400, e.message); }) }));
+
 route("POST", /^\/api\/jobs\/from-url$/, async (req, m, body) => {
   if (isLinkedIn(body.url)) {
     const s = settings();
@@ -840,6 +849,7 @@ route("POST", /^\/api\/jobs\/from-url$/, async (req, m, body) => {
       type: /full/.test(type) ? "Full-time" : /part/.test(type) ? "Part-time" : /contract/.test(type) ? "Contract" : /intern/.test(type) ? "Internship" : /temp/.test(type) ? "Temporary" : "Unspecified",
       salary: sal ? [sal.minValue, sal.maxValue].filter(Boolean).join(" – ") || String(sal.value || "") : "", status: "applied", appliedAt: "",
       source: new URL(page.url).hostname.replace(/^www\./, ""), notes: "",
+      logo: [j.hiringOrganization?.logo, j.hiringOrganization?.logo?.url].find((x) => typeof x === "string" && x.startsWith("https://")) || "",
     }, url: page.url, via: "page", description: j.description ? stripHtml(String(j.description)).slice(0, 12000) : "" };
   }
   requireAi();
@@ -1003,12 +1013,14 @@ server.on("error", async (e) => {
   console.error(`Port ${PORT} is used by another program. Close it, or start with a different PORT (e.g. PORT=5318).`);
   process.exit(1);
 });
-server.once("listening", () => {
+server.once("listening", async () => {
   const url = urlFor(server.address().port);
+  if (migrateSettings()) console.log("Local AI is now the default (your Claude key is kept: switch back any time in Settings).");
+  await pickLocalModel();
   const s = settings();
   console.log(`Career Copilot running at ${url}`);
   const a = aiStatus(s);
-  console.log(a.ready ? `AI: ${a.label}, ${a.model}${a.provider === "claude" && s.useFallbacks ? " (server-side fallbacks on)" : ""}` : `AI: no ${a.label} API key yet. Add one in Settings to turn on AI features.`);
+  console.log(a.ready ? `AI: ${a.label}, ${a.model}${a.provider === "claude" && s.useFallbacks ? " (server-side fallbacks on)" : ""}` : a.provider === "local" ? "AI: local AI not reachable or no model installed. Start Ollama, then check Settings." : `AI: no ${a.label} API key yet. Add one in Settings to turn on AI features.`);
   show(url);
   mail.startMailWatch();
   desktop.watchTabs({ enabled: () => process.env.CC_AUTOQUIT !== "0" && settings().autoQuit !== false });

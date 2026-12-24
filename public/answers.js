@@ -1,5 +1,6 @@
-// "About me & answers": facts about you, your writing style, and drafts for personal application questions.
-export function setupAnswers({ view, $, $$, esc, api, toast, pageHead, rerender, S, uid, save, today, activeResume, jobPickerHTML, bindJobPicker, hasJob, jobForAI, fmtDate }) {
+// Part of the "Interests & voice" section: drafts for personal application questions, and facts about you.
+// (Writing samples and the voice guide live in the same section, drawn by app.js.)
+export function setupAnswers({ $, $$, esc, api, toast, rerender, S, uid, save, today, activeResume, jobPickerHTML, hasJob, jobForAI, fmtDate }) {
   const PROMPTS = [
     "How did you get into this work?",
     "What is a project you're proud of, and what exactly did you do on it?",
@@ -27,22 +28,16 @@ export function setupAnswers({ view, $, $$, esc, api, toast, pageHead, rerender,
       return null;
     } finally {
       busy = "";
-      if (location.hash.startsWith("#/answers")) rerender();
+      if (location.hash.startsWith("#/interests")) rerender();
     }
   }
 
-  view("answers", "About me & answers", (main) => {
-    const p = S.profile;
-    p.posts ||= [];
-    const g = p.voiceGuide;
+  /** The two cards: "Ask a question" with the saved answers, and "About me". */
+  function cards() {
     const saved = S.answers.items;
     const last = S.ui.answer;
     const asked = new Set(facts().map((f) => f.q));
-    const words = [p.voiceSamples, ...p.posts.map((x) => x.text)].join(" ").trim().split(/\s+/).filter(Boolean).length;
-
-    main.innerHTML = `${pageHead("About me & answers", "Tell the app about yourself once. It answers application questions from that, in the way you write, and uses it in your cover letters. Everything saves automatically.")}
-    <div class="split"><div class="stack">
-      <div class="card"><h2>Ask a question</h2>
+    const ask = `<div class="card"><h2>Ask a question</h2>
         <p class="small muted">Paste a question from an application, like “Why do you want to work here?”</p>
         <div class="field"><textarea id="ansQ" style="min-height:70px" placeholder="Why are you a good fit for this role?">${esc(draft.question)}</textarea></div>
         <div class="row" style="flex-wrap:wrap">
@@ -58,23 +53,20 @@ export function setupAnswers({ view, $, $$, esc, api, toast, pageHead, rerender,
       </div>
       <div class="card"><h2>Saved answers (${saved.length})</h2>
         ${saved.length ? `<input type="search" id="ansFind" placeholder="Search your answers…" aria-label="Search saved answers">${saved.map((a) => `<details class="qa" data-qa="${a.id}"><summary>${esc(a.question)}<span class="small muted">${fmtDate(a.savedAt)}</span></summary><textarea data-ans="${a.id}" class="tall" aria-label="Answer">${esc(a.answer)}</textarea><div class="row end"><button class="btn small" data-ans-copy="${a.id}">Copy</button><button class="btn small ghost danger" data-ans-del="${a.id}">Delete</button></div></details>`).join("")}` : `<p class="small muted">Answers you save are kept here, ready to copy into the next application.</p>`}
-      </div>
-    </div><div class="stack">
-      <div class="card"><h2>About me</h2>
+      </div>`;
+    const about = `<div class="card"><h2>About me</h2>
         <p class="small muted">Short, honest, unpolished answers work best. Your <a href="#/profile">profile</a> and <a href="#/resumes">resume</a> are used too.</p>
         ${facts().map((f) => `<div class="field"><div class="label-row"><label for="f_${f.id}">${esc(f.q)}</label><button class="link danger" data-fact-del="${f.id}">Remove</button></div><textarea id="f_${f.id}" data-fact="${f.id}" style="min-height:60px">${esc(f.a)}</textarea></div>`).join("")}
         <div class="chips">${PROMPTS.filter((q) => !asked.has(q)).map((q) => `<button class="chip" data-fact-add="${esc(q)}">+ ${esc(q)}</button>`).join("")}</div>
         <div class="row" style="flex-wrap:nowrap;margin-top:10px"><input type="text" id="factOwn" class="grow" placeholder="Or add your own question or topic" aria-label="Your own question or topic"><button class="btn small" id="factOwnAdd">Add</button></div>
-      </div>
-      <div class="card"><div class="card-head"><h2>My writing style</h2><span class="spacer"></span><button class="btn small primary" id="styleRun" ${busy || !words ? "disabled" : ""}><span class="ai-dot"></span>${busy === "style" ? "Reading…" : g ? "Re-read my writing" : "Read my writing"}</button></div>
-        <p class="small muted">${p.posts.length} sample${p.posts.length === 1 ? "" : "s"} · ${words.toLocaleString()} words. <a href="#/interests">Manage samples and edit the rules</a></p>
-        ${g ? `<p>${esc(g.summary)}</p>${[["How I write", g.rules], ["Phrases I use", g.signaturePhrases], ["Things I never say", g.avoid]].filter(([, l]) => l?.length).map(([t, l]) => `<h4>${t}</h4><ul class="small">${l.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`).join("")}` : `<p class="small muted">Paste things you've written yourself (emails, messages, posts), then press “Read my writing”.</p>`}
-        <div class="field"><textarea id="sampleText" style="min-height:80px" placeholder="Paste something you wrote…" aria-label="Writing sample"></textarea></div>
-        <button class="btn small" id="sampleAdd">Add sample</button>
-      </div>
-    </div></div>`;
+      </div>`;
+    return { ask, about };
+  }
 
-    bindJobPicker(main);
+  function bind(main) {
+    const p = S.profile;
+    const saved = S.answers.items;
+    const last = S.ui.answer;
     $("#ansQ").addEventListener("input", (e) => { draft.question = e.target.value; });
     $("#ansLen").addEventListener("change", (e) => { draft.length = e.target.value; });
     $("#ansUseJob").addEventListener("change", (e) => { draft.useJob = e.target.checked; rerender(); });
@@ -122,20 +114,11 @@ export function setupAnswers({ view, $, $$, esc, api, toast, pageHead, rerender,
       save("profile");
       rerender();
     }));
-    $("#sampleAdd").addEventListener("click", () => {
-      const text = $("#sampleText").value.trim();
-      if (!text) return;
-      p.posts.unshift({ id: uid(), source: "Writing sample", text: text.slice(0, 8000), createdAt: new Date().toISOString() });
-      save("profile");
-      rerender();
-    });
-    $("#styleRun").addEventListener("click", async () => {
-      const r = await ai("style", "voiceProfile", { posts: p.posts.length ? p.posts : [{ source: "Writing sample", text: p.voiceSamples }] });
-      if (r) { p.voiceGuide = { ...r.data, updatedAt: new Date().toISOString() }; save("profile"); rerender(); }
-    });
-  });
+  }
 
   async function copy(text) {
     try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { toast("Couldn't copy. Select the text and press Ctrl+C.", "bad"); }
   }
+
+  return { cards, bind };
 }

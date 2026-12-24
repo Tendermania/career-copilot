@@ -23,3 +23,17 @@ test("a hyperlink hidden behind the word 'LinkedIn' becomes a real address in th
   const e = resolveContactLinks({ contact: { links: [] }, sections: [] }, [{ url: "https://www.linkedin.com/in/jack-r/", text: "" }]);
   assert.deepEqual(e.contact.links, ["linkedin.com/in/jack-r"]);
 });
+
+test("facts that share a line in the original stay on one line", async () => {
+  const { joinSharedLines } = await import("../lib/layout.js");
+  const original = "Coursework in Studio Art\n• GPA: 3.9 | Relevant Courses: Drawing for Animation, Animating for Games,\nVideo Art, Animation 2";
+  const make = (bullets) => ({ sections: [{ items: [{ bullets }] }] });
+  const joined = joinSharedLines(make(["GPA: 3.9", "Relevant Courses: Drawing for Animation, Animating for Games, Video Art, Animation 2"]), original);
+  assert.deepEqual(joined.sections[0].items[0].bullets, ["GPA: 3.9 | Relevant Courses: Drawing for Animation, Animating for Games, Video Art, Animation 2"]);
+  // Tailoring may reorder the courses: the two labels are still recognised.
+  const tailored = joinSharedLines(make(["GPA: 3.9", "Relevant Courses: Video Art, Animation 2"]), original);
+  assert.equal(tailored.sections[0].items[0].bullets.length, 1);
+  // Separate bullets in the original are left alone.
+  const apart = joinSharedLines(make(["Edited 40 videos", "Led a team of 3"]), "• Edited 40 videos\n• Led a team of 3\nA | B");
+  assert.equal(apart.sections[0].items[0].bullets.length, 2);
+});
