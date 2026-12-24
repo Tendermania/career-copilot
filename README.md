@@ -8,7 +8,7 @@ browser UI. Built for motion designers first, and works for any field.
 - **ATS check**: parsing risks (tables, images, columns, text boxes), headings, contact and
   portfolio links, keyword match against a job, years of experience, writing quality, and
   generic or AI-sounding phrases. Instant, no AI needed.
-- **Evaluate & tailor**: an honest fit evaluation that is checked against your resume text
+- **Tailor to a job** (Resumes → Tailor to a job, or "Tailor resume" on any job): an honest fit evaluation that is checked against your resume text
   (it can't say you lack something your resume states; see "How evaluation is checked"),
   then a tailored resume that keeps your format. Titles, companies, dates and section order are locked to your original. You
   accept or reject every change.
@@ -25,7 +25,7 @@ browser UI. Built for motion designers first, and works for any field.
 - **Hidden opportunities** (Jobs → Hidden opportunities): the openings job boards never show you. Reads public
   hiring posts on Hacker News "Who is hiring?" and "Seeking freelancer?" threads, and Mastodon
   hashtags, ranks them against your active focus, flags unpaid or exposure-only asks, and lets you track or
-  write outreach for them like any other job. An optional **AI web hunt** (Claude API key) searches the open web
+  write outreach for them like any other job. An optional **AI web hunt** (needs an AI) searches the open web
   for obscure postings (forums, social posts, studio "freelancers wanted" pages, niche newsletters).
 - **Company check**: ratings with links, contractor experience, pay, interview process,
   news and red flags (cached for 14 days).
@@ -42,20 +42,19 @@ browser UI. Built for motion designers first, and works for any field.
   logs in to LinkedIn or sends anything for you. Plus the per-job referral plan and outreach
   drafts with character counters.
 - **Cover letters and interview prep**, written from your profile and voice samples.
-- **Tracker**: every job you applied to, saved → applied → interviewing → offer, with
-  follow-up reminders, how many you've sent and heard back from, and your leads at each
-  company. Each one shows the platform you applied on (worked out from the link, or set by you) and a
-  company icon; filter by platform, group the table by platform or status, and change a status in place.
-  "I applied" on any job card records it in one click.
+- **Tracker**: every job you applied to, as a simple list filtered by stage (saved, applied, in progress,
+  interview, offer, closed), with notes, a "Did you hear back?" prompt, follow-up reminders and bulk
+  archive or delete. Switch to a board view if you prefer columns. Company logos are saved into your data the
+  first time they load, so they stay put. "I applied" on any job records it in one click.
 - **LinkedIn** (through your Apify key): search jobs, people, a company's employees, company pages,
   posts and profiles, without signing in to your account.
 - **Email inbox**: connect your mailbox (read-only IMAP with an app password) to collect openings from the
   job alerts you subscribe to and replies about your applications. Nothing is sent, moved or marked, and
   the tracker changes only when you press the button.
-- **About me & answers**: record facts about yourself and samples of your writing, get application
-  questions drafted in your voice, and save the answers. The same facts feed your cover letters.
-- **Connected APIs**: every service you have a key for, with usage, several keys each, which one is in
-  use, and automatic switching when one runs out.
+- **Interests & voice**: facts about yourself, what you're into and samples of your writing, plus application
+  questions drafted in your voice and saved. The same facts feed your cover letters.
+- **Settings**: your AI, job and search keys (several per service, with usage and automatic switching when one
+  runs out), app options and your data.
 - **Search everything** (Ctrl+K): applications, resumes, contacts, documents and saved answers.
 
 Every AI output is editable, and nothing is ever sent for you. The AI has honesty rules: it
@@ -64,7 +63,7 @@ won't invent experience. Where a number would help, it leaves a placeholder like
 
 ## Interests, voice and the Library
 
-- **Interests & Voice** (sidebar): add what you're into, paste your own posts and writing, and let Claude analyze how you write and what you value. The resulting voice guide is editable and is used in every draft. Pick a job and "Find angles" turns your interests into honest resume lines, cover-letter hooks, talking points and unconventional ways to apply. The cover letter page has a "Creative pitch" format and can weave selected interests in.
+- **Interests & voice** (sidebar): add what you're into, paste your own posts and writing, and let Claude analyze how you write and what you value. The resulting voice guide is editable and is used in every draft. Pick a job and "Find angles" turns your interests into honest resume lines, cover-letter hooks, talking points and unconventional ways to apply. The cover letter page has a "Creative pitch" format and can weave selected interests in.
 - **Cover letter revisions**: on the Cover Letters page, tell Claude exactly what to change (quick critique chips plus your own words) and give it true details to work in. It keeps everything you did not criticize, lists what changed, asks questions that would make the letter more personal (your answers feed the next revision), and keeps every earlier version for undo or restore.
 - **Library** (sidebar): evaluations, tailored resumes, cover letters, interview prep, networking plans, outreach, company checks and interest angles are saved automatically to `data/documents.json`. Search, reopen, download or delete one or many. Nothing is removed unless you delete it.
 
@@ -121,9 +120,9 @@ Add keys in **Settings** (or in a `.env` file, see below).
 
 | Key | What it turns on | Where to get it |
 | --- | --- | --- |
-| Anthropic API key (Claude) | Evaluation, tailoring, resume structuring, cover letters, outreach, referral plans, interview prep, company research, AI web job search | [console.anthropic.com](https://console.anthropic.com/settings/keys) → API keys (add billing credit) |
-| DeepSeek API key (alternative to Claude) | The same AI features, including company research and AI web job search, which use the web search below | [platform.deepseek.com](https://platform.deepseek.com/api_keys) → API keys (top up your balance) |
-| Local AI (no key) | The same AI features, including company research and AI web job search, which use the web search below. Runs on your own computer, free, and nothing you write leaves it | Install [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai), download a model, turn on its local server, then pick **Local AI** in Settings |
+| Local AI (no key, the default) | The same AI features, including company research and AI web job search, which use the web search below. Runs on your own computer, free, and nothing you write leaves it | Install [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai), download a model, turn on its local server, then pick **Local AI** in Settings |
+| Anthropic API key (Claude, optional) | Evaluation, tailoring, resume structuring, cover letters, outreach, referral plans, interview prep, company research, AI web job search | [console.anthropic.com](https://console.anthropic.com/settings/keys) → API keys (add billing credit) |
+| DeepSeek API key (optional cloud alternative) | The same AI features, including company research and AI web job search, which use the web search below | [platform.deepseek.com](https://platform.deepseek.com/api_keys) → API keys (top up your balance) |
 | Search keys: Brave, Tavily, Serper (optional, any number) | Steadier web search for non-Claude AIs. Add several: the app tries them in the order you set and switches to the next one when one is out of requests, rate limited or blocked. Without any, it uses DuckDuckGo (no key, often blocked). Check each provider's current pricing before signing up | [brave.com/search/api](https://brave.com/search/api/), [tavily.com](https://tavily.com), [serper.dev](https://serper.dev) |
 | Jooble API key | Jooble (international aggregator) | [jooble.org/api/about](https://jooble.org/api/about) → request a free key |
 | Findwork API key | Findwork (tech, design, remote roles) | [findwork.dev/developers](https://findwork.dev/developers/) → free key |
@@ -133,7 +132,7 @@ Add keys in **Settings** (or in a `.env` file, see below).
 Optional `.env` in the project folder (values saved in Settings take priority):
 
 ```
-AI_PROVIDER=claude            # or deepseek
+AI_PROVIDER=local             # or claude, deepseek
 ANTHROPIC_API_KEY=sk-ant-...
 CLAUDE_MODEL=claude-opus-5-5
 DEEPSEEK_API_KEY=sk-...
@@ -145,11 +144,12 @@ USAJOBS_KEY=...
 USAJOBS_EMAIL=you@example.com
 ```
 
-**AI provider.** Pick Claude (default) or DeepSeek in Settings → AI provider. With DeepSeek,
+**AI provider.** The default is your **local AI** (Ollama or LM Studio, below); if you haven't chosen a model, the app
+picks an installed one. Claude, DeepSeek and others are optional: pick one in Settings → AI & data. With DeepSeek,
 the app uses its JSON mode, checks every answer against the expected format and asks once for a
 fix if something doesn't match. Company check, the AI web search job source and the AI web hunt need web
 results: Claude searches on its own; with any other AI the app runs the search itself (Settings → Web search
-for DeepSeek and other AIs) and your AI reads the results. The DeepSeek model defaults to `deepseek-v4-flash`; if DeepSeek
+for your AI) and your AI reads the results. The DeepSeek model defaults to `deepseek-v4-flash`; if DeepSeek
 renames its models, change the name in Settings. Per DeepSeek's privacy policy, what you send
 (resume, job text) is processed and stored on servers in China.
 
@@ -179,7 +179,7 @@ Add studios you'd like to work at; the board name is the last part of their care
 
 - **Pick the search per task.** When your AI isn't Claude, Company check, cover letter research, finding people and the web hunt each show a "Search with" row. It lists only the providers that are ready (a key saved, or DuckDuckGo). Tick one to use only it, or several: if the first fails or runs out, the next is tried. Your choice is remembered.
 - **RapidAPI Web Search.** A RapidAPI key also works as a search provider (Google results). Subscribe to the "Real-Time Web Search" API on RapidAPI first; the same key is used.
-- **More than one key of a kind.** On the **Connected APIs** page, add as many keys as you like per service, pick which one is in use, or turn one off. When one runs out the next takes over. Services include Apify, OpenWeb Ninja and RapidAPI (JSearch), TinyFish, Brave, Tavily, Serper, Prospeo and the AI providers.
+- **More than one key of a kind.** Under **Settings → AI & data → Connected APIs**, add as many keys as you like per service, pick which one is in use, or turn one off. When one runs out the next takes over. Services include Apify, OpenWeb Ninja and RapidAPI (JSearch), TinyFish, Brave, Tavily, Serper, Prospeo and the AI providers.
 - **Company website.** On Cover letters and Company check, paste the company's address. The app reads its home page and its About / Values / Culture pages itself, uses them alongside the web research, and falls back to them alone if search fails. "Use only this website" skips web search entirely.
 
 ## Networking
@@ -261,7 +261,7 @@ posting uses it, and which line of your resume matched.
 
 ## Troubleshooting
 
-- **"No Claude/DeepSeek API key yet"**: add one in Settings. Everything else works without it.
+- **"No API key yet"** or the local AI isn't reachable: start Ollama, or add a key in Settings. Everything else works without it.
 - **A job source shows "failed"**: usually temporary (site down or rate-limited). Other sources
   still return results.
 - **Behind a corporate proxy**: Node's `fetch` ignores `HTTPS_PROXY` unless you start with

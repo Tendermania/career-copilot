@@ -8,8 +8,8 @@
   style.textContent = `
   .ds-wrap{position:relative;display:block;min-width:0}
   .ds-native{position:absolute!important;inset:0;opacity:0;pointer-events:none;width:100%!important;height:100%!important}
-  .ds-btn{width:100%;display:flex;align-items:center;text-align:left;font:inherit;cursor:pointer;min-height:38px;padding:8px 42px 8px 12px;border:1px solid var(--border-strong);border-radius:10px;
-    background:${chev} no-repeat right 17px center/12px 8px,color-mix(in srgb,var(--bg) 55%,var(--surface));color:var(--text);transition:border-color .15s,box-shadow .15s;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ds-btn{width:100%;display:flex;align-items:center;text-align:left;font:inherit;cursor:pointer;min-height:40px;padding:8px 42px 8px 12px;border:1px solid var(--border-strong);border-radius:10px;
+    background:${chev} no-repeat right 17px center/12px 8px,var(--field);color:var(--text);transition:border-color .15s,box-shadow .15s;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ds-btn:hover{border-color:var(--accent)}
   .ds-btn.open,.ds-btn:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
   .ds-btn[disabled]{opacity:.5;cursor:not-allowed}
@@ -83,4 +83,27 @@
   const scan = (root = document) => root.querySelectorAll && root.querySelectorAll('select:not([data-nods])').forEach(enhance);
   let t = null; new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => scan(), 0); }).observe(document.documentElement, { childList: true, subtree: true });
   scan();
+})();
+
+/* In-app links without an address. A real href="#/..." makes the browser show "localhost:5317/#/..." in a bar at
+   the bottom-left corner on every hover, so those links keep their target in data-href and navigate from here.
+   Links to other websites are left alone. */
+(() => {
+  const strip = (a) => {
+    const href = a.getAttribute('href');
+    if (!href || href[0] !== '#' || a.classList.contains('skip')) return;
+    a.dataset.href = href; a.removeAttribute('href');
+    a.setAttribute('role', 'link'); if (!a.hasAttribute('tabindex')) a.tabIndex = 0;
+  };
+  const scan = () => document.querySelectorAll('a[href^="#"]').forEach(strip);
+  new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+  scan();
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest?.('a[data-href]');
+    if (!a || e.defaultPrevented) return;
+    if (a.dataset.href !== '#') location.hash = a.dataset.href;
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.matches?.('a[data-href]')) { e.preventDefault(); e.target.click(); }
+  });
 })();
