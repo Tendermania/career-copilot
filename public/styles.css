@@ -1080,3 +1080,9 @@ details.card { padding-top: 14px; padding-bottom: 14px; }
 details.card > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 28px; padding: 0; line-height: 20px; cursor: pointer; }
 details.card > summary::before { margin: 0 2px; position: relative; top: 0; }
 details.card[open] > summary::before { margin: 0 2px; top: -2px; }
+
+/* Optical centring of button text: --nudge is measured from the real font in ui.js */
+.btn { padding-top: calc(7px + var(--nudge, 0px)); padding-bottom: calc(7px - var(--nudge, 0px)); }
+.btn.small { padding-top: calc(4px + var(--nudge, 0px)); padding-bottom: calc(4px - var(--nudge, 0px)); }
+.pill-btn { padding-top: var(--nudge, 0px); padding-bottom: 0; }
+.btn.sarrow { padding: 0; }

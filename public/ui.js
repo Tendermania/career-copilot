@@ -107,3 +107,25 @@
     if (e.key === 'Enter' && e.target.matches?.('a[data-href]')) { e.preventDefault(); e.target.click(); }
   });
 })();
+
+/* Fonts place capitals a little above or below the middle of their line (Segoe, Inter and others all differ),
+   so button text looks off-centre. Measure it once for whatever font this computer uses and shift by that much. */
+(() => {
+  const probe = document.createElement('span');
+  probe.className = 'btn small';
+  probe.style.cssText = 'position:absolute;visibility:hidden;left:-999px;top:0;--nudge:0px';
+  probe.textContent = 'H';
+  const measure = () => {
+    document.body.appendChild(probe);
+    const s = getComputedStyle(probe), ctx = document.createElement('canvas').getContext('2d');
+    ctx.font = `${s.fontWeight} 100px ${s.fontFamily}`; // measured large, then scaled, to avoid whole-pixel rounding
+    const m = ctx.measureText('H'), k = parseFloat(s.fontSize) / 100;
+    const range = document.createRange(); range.selectNodeContents(probe);
+    const box = probe.getBoundingClientRect(), text = range.getBoundingClientRect();
+    const capCentre = text.top - box.top + (m.fontBoundingBoxAscent - m.actualBoundingBoxAscent / 2) * k;
+    probe.remove();
+    const off = box.height / 2 - capCentre;
+    if (Number.isFinite(off)) document.documentElement.style.setProperty('--nudge', `${Math.max(-2, Math.min(2, off)).toFixed(2)}px`);
+  };
+  document.fonts.ready.then(measure);
+})();
