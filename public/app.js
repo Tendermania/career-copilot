@@ -1928,9 +1928,12 @@ function agencyPanelHTML(f) {
   if (!list.length) return "";
   const role = csv(f.queries)[0] || "motion designer";
   const link = (a) => `https://www.google.com/search?q=${encodeURIComponent(`${a.name.replace(/\s*\(.*\)/, "")} ${role} contract OR freelance jobs`)}`;
-  return `<details class="card" style="margin-top:14px"><summary class="small" style="cursor:pointer"><span>Target agencies &amp; staffing firms <span class="hint">where contract gigs come from</span></span></summary>
-    <p class="small muted" style="margin:8px 0">Searches run in a new tab for “${esc(role)}”. Register with several staffing agencies: their recruiters call you when a contract opens. Also add studios you like to the company boards in Settings.</p>
-    <div class="row" style="gap:8px">${list.map((a) => `<a class="btn small" target="_blank" rel="noopener" href="${esc(link(a))}" title="${esc(a.note)}">${esc(a.name)}</a>`).join("")}</div></details>`;
+  const group = (title, help, items) => (items.length ? `<h4 style="margin:12px 0 2px">${title}</h4><p class="small muted" style="margin:0 0 8px">${help}</p>
+    <div class="row" style="gap:8px">${items.map((a) => `<a class="btn small" target="_blank" rel="noopener" href="${esc(link(a))}" title="${esc(a.note)}">${esc(a.name)}</a>`).join("")}</div>` : "");
+  return `<details class="card" style="margin-top:14px"><summary><b>Staffing agencies</b><span class="muted small">Recruiters who place freelance and contract designers</span></summary>
+    <p class="small muted" style="margin:10px 0 0">Click a name to search its “${esc(role)}” jobs in a new tab.</p>
+    ${group("Agencies", "Sign up with a few. Their recruiters contact you when a contract opens.", list.filter((a) => a.kind === "staffing"))}
+    ${group("Freelance job boards", "Studios post their own freelance openings here.", list.filter((a) => a.kind !== "staffing"))}</details>`;
 }
 
 const REGION_CLASS = { us: "good", abroad: "warn", mixed: "info", global: "info", unknown: "" };

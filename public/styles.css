@@ -1074,3 +1074,9 @@ dialog .contacts-field { margin-top: 12px; }
 
 /* Cards that are only entry fields stay a comfortable width; everything else fills the window. */
 #liForm, .co-form, .card:has(> #tgForm), .card:has(> #mailForm) { max-width: 1100px; }
+
+/* Collapsed sections: title and chevron sit in the middle of the box */
+details.card { padding-top: 14px; padding-bottom: 14px; }
+details.card > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 28px; padding: 0; line-height: 20px; cursor: pointer; }
+details.card > summary::before { margin: 0 2px; position: relative; top: 0; }
+details.card[open] > summary::before { margin: 0 2px; top: -2px; }
