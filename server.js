@@ -668,10 +668,10 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
     const jobText = typeof input.job === "string" ? input.job : `${input.job.title || ""}\n${input.job.description || input.job.text || ""}`;
     const jobTitle = typeof input.job === "string" ? "" : input.job.title || "";
     const beforeText = original ? resumeToText(original) : input.resume.text || "";
-    result.ats = {
-      before: analyze({ resumeText: beforeText, jobText, jobTitle }).overall,
-      after: analyze({ resumeText: resumeToText(resume), jobText, jobTitle }).overall,
-    };
+    const after = analyze({ resumeText: resumeToText(resume), jobText, jobTitle });
+    result.ats = { before: analyze({ resumeText: beforeText, jobText, jobTitle }).overall, after: after.overall };
+    // Named skills from the posting that are still absent: the review offers each one for the person to add.
+    result.data.missingSkills = (after.keyword?.details || []).filter((d) => d.kind === "skill" && !d.found).map((d) => d.term).slice(0, 8);
   }
   if (name === "coverLetter" || name === "humanize") {
     const text = name === "coverLetter" ? result.data.body : result.data.text;

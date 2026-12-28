@@ -949,18 +949,9 @@ label:not(.check):not(.q) { text-transform: capitalize; }
 .ask-row .btn { min-height: 40px; }
 
 /* LinkedIn search form */
-.li-form.card { padding-top: 12px; }
 .li-form > p { margin: 0 0 18px; }
-.li-form .grid { row-gap: 0; }
-.li-form .field { margin-bottom: 8px; }
-.li-form .check.li-check { align-self: end; justify-self: start; height: 40px; margin: 0 0 8px; align-items: center; }
-.li-form > .btn { margin-top: 16px; min-height: 40px; min-width: 96px; }
-
-/* Company check form */
-.co-form .grid { row-gap: 0; }
-.co-form .field { margin-bottom: 14px; }
-.co-form .field > label { margin-bottom: 12px; }
-.co-form .field:last-child { margin-bottom: 0; }
+.li-form .check.li-check { align-self: end; justify-self: start; height: 40px; margin: 0 0 14px; align-items: center; }
+.li-form > .btn { margin-top: 2px; min-height: 40px; min-width: 96px; }
 
 /* Toolbars: buttons match the boxes beside them */
 .tool-btns { display: inline-flex; gap: 10px; }
@@ -1033,3 +1024,50 @@ dialog .contacts-field { margin-top: 12px; }
 .res-head .btn, .res-head .badge { white-space: nowrap; }
 .co-form .grid > .field > label { display: block; height: 20px; line-height: 20px; }
 .api-num { flex-wrap: wrap; row-gap: 2px; } .api-num span { white-space: nowrap; } .api-num span:last-child { margin-left: auto; }
+
+/* ===== One spacing rhythm for every form: 6px label to box, 14px between rows, 16px above the button ===== */
+@media screen { .card { padding-top: 14px; } .sidebar { padding-top: 12px; } }
+.card > h2:first-child { margin-top: 0; }
+.field { margin-bottom: 14px; }
+.field > label:not(.check), .field > .label-row > label, .model-field > label, .co-form .field > label, dialog .field > label { line-height: 18px; margin: 0 0 6px; }
+.co-form .grid > .field > label { height: 18px; line-height: 18px; }
+.field > label .hint:not(.block) { line-height: 1; vertical-align: baseline; }
+.grid:has(> .field) { row-gap: 0; }
+.field + .row, .grid:has(> .field) + .row, .grid:has(> .field) + .btn, .field + .btn { margin-top: 2px !important; }
+.card > .field:last-child, form > .field:last-child { margin-bottom: 0; }
+
+/* Checkboxes sit level with their words */
+.checks .check > input { margin-top: 0; }
+.checks .check > span { line-height: 18px; }
+#tgMySite ~ .hint { margin-left: 10px; }
+
+/* Icons and dots level with their text */
+.sidebar a { line-height: 18px; }
+.sidebar a svg { position: relative; top: 1px; }
+.btn .ai-dot { flex: none; position: relative; top: .5px; }
+
+/* Tailor page: both columns end on the same line */
+.split.tailor-split { align-items: stretch; }
+.tailor-split > .card, .tailor-split > .stack { display: flex; flex-direction: column; }
+.tailor-split > .card textarea { flex: 1 1 auto; min-height: 140px; }
+.tailor-split > .card .field:has(textarea) { flex: 1; display: flex; flex-direction: column; }
+.tailor-split > .stack > .card:last-child { flex: 1 0 auto; }
+
+/* Tailoring review and result */
+.change.accepted { border-color: var(--good); }
+.card-head.result-head { align-items: flex-start; }
+.card-head.result-head h3 { font-size: 1.25rem; line-height: 1.2; }
+
+/* Preview toolbar: every control is the same height */
+[data-export] .seg { height: 38px; flex-wrap: nowrap; }
+[data-export] .seg label { display: inline-flex; align-items: center; white-space: nowrap; }
+[data-export] .btn { height: 38px; min-height: 38px; white-space: nowrap; }
+.tailor-split > .card > .job-picker { flex: 1; display: flex; flex-direction: column; }
+.field input:is([type="text"], [type="email"], [type="password"], [type="url"], [type="number"], [type="date"]), .field .ds-btn { height: 42px; min-height: 42px; }
+.card > div:has(> .webpick) { margin-top: 8px; }
+.card > div:empty { display: none; }
+[data-export] { gap: 8px; }
+[data-export] .seg label { padding-left: 10px; padding-right: 10px; }
+[data-export] .btn { padding-left: 10px; padding-right: 10px; }
+[data-export] > .grow { flex: 1 1 0; min-width: 0; }
+.card.solo { padding-bottom: 14px; }

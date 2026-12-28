@@ -828,6 +828,7 @@ const MOVED = { apis: ["settings", ""], answers: ["interests", ""], evaluate: ["
 function currentRoute() {
   let [id, q] = location.hash.replace(/^#\/?/, "").split("?");
   if (MOVED[id]) [id, q] = [MOVED[id][0], q || MOVED[id][1]];
+  id = id.split("/")[0]; // "linkedin/people" is the LinkedIn page
   return { id: VIEWS[id] ? id : "dashboard", params: new URLSearchParams(q || "") };
 }
 function go(id, params = "") {
@@ -1593,7 +1594,7 @@ slots.extract = { render: (r) => `<div class="small muted" style="margin-top:8px
 function tailorTab(main, box) {
   const t = S.ui.tailorOpts ||= { intensity: "balanced", keepLength: true, facts: "", notes: "" };
   box.innerHTML = `<p class="muted tab-intro">Pick or paste a job, then press <b>Tailor resume</b>. ${esc(AiName())} rewrites your resume for that job and keeps its format; you approve each change.</p>
-  <div class="split">
+  <div class="split tailor-split">
     <div class="card"><h2>1. The job</h2>${jobPickerHTML("ev")}
       <div class="row"><button class="btn" id="tPending" title="Keep this job in your tracker as something you haven't applied to yet">Save as pending</button><a class="small" href="#/tracker">Open tracker</a></div></div>
     <div class="stack">
@@ -1659,7 +1660,7 @@ function tailorTab(main, box) {
     const original = clone(r.structured);
     runAI("tailor", "tailor", { resume: resumeForAI(r), job: jobForAI(job), options: { intensity: t.intensity, keepLength: t.keepLength, answers, notes: t.notes } }, {
       label: `${r.structured ? "" : "Step 2 of 2: "}Tailoring “${r.name}” to ${job.title || "this job"}… (this is the longest step)`, expect: 90,
-      onDone: (x) => { S.ui.tailorBase = { resumeId: r.id, resumeName: r.name, original, job }; S.ui.tailorChanges = computeChanges(original, x.data.resume); },
+      onDone: (x) => { S.ui.tailorBase = { resumeId: r.id, resumeName: r.name, original, job }; S.ui.tailorChanges = computeChanges(original, x.data.resume, x.data.missingSkills); },
     });
   });
 }
@@ -1719,9 +1720,9 @@ function sim(a, b) {
   return n / (A.size + B.size - n);
 }
 
-function computeChanges(orig, tail) {
+function computeChanges(orig, tail, missingSkills = []) {
   const ch = [];
-  const add = (c) => ch.push({ id: ch.length, accepted: true, edited: null, ...c });
+  const add = (c) => ch.push({ id: ch.length, accepted: null, edited: null, ...c }); // null = not decided yet
   if ((orig.contact?.headline || "") !== (tail.contact?.headline || "")) add({ kind: "field", field: "headline", label: "Headline", before: orig.contact?.headline || "", after: tail.contact?.headline || "" });
   (tail.sections || []).forEach((ts, i) => {
     const os = orig.sections?.[i] || { items: [] };
@@ -1745,19 +1746,33 @@ function computeChanges(orig, tail) {
       ob.forEach((x, m) => { if (!used.has(m)) add({ kind: "removed", i, j, label: `${name} · removed bullet`, before: x, after: "" }); });
     });
   });
+  // Skills the posting asks for that the resume doesn't mention: offered one by one, never added unasked.
+  if ((tail.sections || []).some((s) => s.kind === "skills")) for (const term of missingSkills) add({ kind: "skill", label: `Skills · add “${term}” (only if you really have it)`, before: "", after: term, accepted: false });
   return ch;
+}
+
+// Appends one skill to the end of the last skills line, using that line's own separator, so the layout stays put.
+function addSkill(resume, term) {
+  const s = [...(resume.sections || [])].reverse().find((x) => x.kind === "skills");
+  if (!s || !term) return;
+  const join = (line) => `${line.replace(/[\s.,;|]+$/, "")}${/ \| /.test(line) ? " | " : / · /.test(line) ? " · " : ", "}${term}`;
+  const it = s.items?.at(-1);
+  if (!it) s.text = s.text ? join(s.text) : term;
+  else if (it.bullets?.length) it.bullets[it.bullets.length - 1] = join(it.bullets.at(-1));
+  else if (it.details) it.details = join(it.details);
+  else it.title = it.title ? join(it.title) : term;
 }
 
 function applyChanges(tail, changes) {
   const out = clone(tail);
-  const val = (c) => (c.accepted ? c.edited ?? c.after : c.before);
+  const val = (c) => (c.accepted !== false ? c.edited ?? c.after : c.before);
   for (const c of changes) {
     if (c.kind === "field") {
       if (c.field === "headline") out.contact.headline = val(c);
       else if (c.j == null) out.sections[c.i].text = val(c);
       else out.sections[c.i].items[c.j][c.field] = val(c);
     }
-    if (c.kind === "items" && !c.accepted) out.sections[c.i].items = clone(c.before);
+    if (c.kind === "items" && c.accepted === false) out.sections[c.i].items = clone(c.before);
   }
   out.sections.forEach((s, i) => (s.items || []).forEach((it, j) => {
     const bc = changes.filter((c) => c.kind === "bullet" && c.i === i && c.j === j);
@@ -1769,16 +1784,17 @@ function applyChanges(tail, changes) {
       const v = c ? val(c) : b;
       if (v && v.trim()) nb.push(v.trim());
     });
-    rm.filter((c) => !c.accepted).forEach((c) => nb.push(c.before));
+    rm.filter((c) => c.accepted === false).forEach((c) => nb.push(c.before));
     it.bullets = nb;
   }));
+  for (const c of changes) if (c.kind === "skill" && c.accepted) addSkill(out, (c.edited ?? c.after).trim());
   return out;
 }
 
 const itemsText = (items) => (items || []).map((it) => [[it.title, it.organization, it.dates].filter(Boolean).join(" | "), ...(it.bullets || []).map((b) => `- ${b}`)].join("\n")).join("\n\n");
 
 function changeHTML(c) {
-  const st = c.accepted ? "" : "rejected";
+  const st = c.accepted === false ? "rejected" : c.accepted ? "accepted" : "";
   let body;
   if (c.kind === "items") body = `<div class="grid cols-2"><div><h4>Before</h4><div class="out-block small">${esc(itemsText(c.before))}</div></div><div><h4>After</h4><div class="out-block small">${esc(itemsText(c.after))}</div></div></div>`;
   else if (c.kind === "removed") body = `<div class="text"><del>${esc(c.before)}</del></div>`;
@@ -1786,8 +1802,8 @@ function changeHTML(c) {
     <details><summary class="small" style="cursor:pointer">Edit wording</summary><textarea data-edit="${c.id}" style="margin-top:6px">${esc(c.edited ?? c.after)}</textarea></details>`;
   const ph = placeholdersIn(c.edited ?? c.after);
   return `<div class="change ${st}" data-change="${c.id}"><div class="row"><span class="where grow">${esc(c.label)}</span>
-    ${ph.length && c.accepted ? `<span class="badge info" title="Replace with a real number before using">fill in ${ph.length}</span>` : ""}
-    <div class="seg" role="radiogroup" aria-label="Accept or reject"><label><input type="radio" name="ch-${c.id}" value="1" ${c.accepted ? "checked" : ""}>${c.kind === "removed" ? "Remove" : "Accept"}</label><label><input type="radio" name="ch-${c.id}" value="0" ${!c.accepted ? "checked" : ""}>${c.kind === "removed" ? "Keep" : "Reject"}</label></div></div>${body}</div>`;
+    ${ph.length && c.accepted !== false ? `<span class="badge info" title="Replace with a real number before using">fill in ${ph.length}</span>` : ""}
+    <div class="seg" role="radiogroup" aria-label="Accept or reject"><label><input type="radio" name="ch-${c.id}" value="1" ${c.accepted === true ? "checked" : ""}>${c.kind === "removed" ? "Remove" : c.kind === "skill" ? "Add" : "Accept"}</label><label><input type="radio" name="ch-${c.id}" value="0" ${c.accepted === false ? "checked" : ""}>${c.kind === "removed" ? "Keep" : c.kind === "skill" ? "Skip" : "Reject"}</label></div></div>${body}</div>`;
 }
 
 slots.tailor = {
@@ -1807,10 +1823,11 @@ slots.tailor = {
         ${d.placeholdersToFill.length ? `<h4 style="margin-top:10px">Fill these in with real numbers</h4><div class="chips">${d.placeholdersToFill.map((p) => `<span class="chip">${esc(p)}</span>`).join("")}</div>` : ""}</div>
     </div>
     <div class="card" style="margin-top:14px"><div class="card-head"><h3>Review changes (${changes.length})</h3><span class="spacer"></span><button class="btn small" data-all="1">Accept all</button><button class="btn small" data-all="0">Reject all</button></div>
+      <p class="small muted">Saving keeps every rewording you haven't rejected. Skills are added only when you press Add.</p>
       ${changes.length ? changes.map(changeHTML).join("") : `<p class="muted">No wording changes.</p>`}
       ${d.changes?.length ? `<details style="margin-top:10px"><summary class="small" style="cursor:pointer">${AiName()}'s reasons for each change</summary><ul class="list small">${d.changes.map((c) => `<li><b>${esc(c.where)}</b>: ${esc(c.why)}</li>`).join("")}</ul></details>` : ""}
     </div>
-    <div class="card" style="margin-top:14px"><div class="card-head"><h3>Result</h3><span class="spacer"></span><button class="btn primary" id="tSave">Save as new version</button></div>
+    <div class="card" style="margin-top:14px"><div class="card-head result-head"><h3>Result</h3><span class="spacer"></span><button class="btn primary" id="tSave">Save as new version</button></div>
       <p class="small muted">Tailored from “${esc(base.resumeName || "")}” for ${esc(base.job?.title || "this job")}${base.job?.company ? ` at ${esc(base.job.company)}` : ""}.</p>
       ${resumeExportBar("tail")}</div>`;
   },
@@ -1837,7 +1854,10 @@ slots.tailor = {
     el.addEventListener("click", (e) => {
       const all = e.target.closest("[data-all]");
       if (!all) return;
-      changes.forEach((c) => (c.accepted = all.dataset.all === "1"));
+      const yes = all.dataset.all === "1";
+      const picked = changes.filter((c) => !yes || c.kind !== "skill"); // skills are a claim about you: one at a time
+      picked.forEach((c) => (c.accepted = yes));
+      toast(picked.length ? `${yes ? "Accepted" : "Rejected"} ${picked.length} change${picked.length > 1 ? "s" : ""}` : "There are no wording changes to decide");
       refreshSlot("tailor");
     });
     bindResumeExport(el, "tail", final);
@@ -2454,9 +2474,9 @@ view("companies", "Companies", (main, params) => {
     <div class="field"><label>Company</label><input type="text" id="coName" value="${esc(S.ui.company || "")}" placeholder="e.g. Buck, Duolingo"></div>
     <div class="field"><label>Role <span class="hint">optional</span></label><input type="text" id="coRole" value="${esc(S.ui.companyRole || "")}"></div>
     <div class="field" style="grid-column:1 / -1"><label>Company website <span class="hint">optional: I read its About / Values pages myself, as well as or instead of searching</span></label><div class="row" style="flex-wrap:nowrap"><input type="text" id="coUrl" value="${esc(S.ui.companyUrl || "")}" placeholder="acme.com"><label class="check" style="margin:0;white-space:nowrap"><input type="checkbox" id="coSiteOnly" ${S.ui.companySiteOnly ? "checked" : ""}>Only these pages</label></div>
-      <input type="text" id="coLi" style="margin-top:20px" value="${esc(S.ui.companyLinkedin || "")}" placeholder="linkedin.com/company/acme (optional, for companies without a site)"></div>
+      <input type="text" id="coLi" style="margin-top:14px" value="${esc(S.ui.companyLinkedin || "")}" placeholder="linkedin.com/company/acme (optional, for companies without a site)"></div>
     <div style="grid-column:1 / -1">${webPickerHTML()}</div>
-    <div class="field" style="align-self:end;margin-top:14px"><div class="row" style="gap:22px"><button class="btn primary" id="coRun"><span class="ai-dot"></span>Research</button><label class="check" style="margin:0"><input type="checkbox" id="coFresh">Ignore cache</label></div></div>
+    <div class="field" style="align-self:end"><div class="row" style="gap:22px"><button class="btn primary" id="coRun"><span class="ai-dot"></span>Research</button><label class="check" style="margin:0"><input type="checkbox" id="coFresh">Ignore cache</label></div></div>
   </div></div>
   <div style="margin-top:14px">${slotHTML("company")}</div>
   ${cached.length ? `<div class="card" style="margin-top:14px"><h2>Researched before</h2><div class="chips">${cached.map((c) => `<button class="chip" data-co="${esc(c.data?.company || "")}">${esc(c.data?.company || "?")} <span class="faint">${ago(c.fetchedAt)}</span></button>`).join("")}</div></div>` : ""}`;
@@ -2551,7 +2571,7 @@ view("targets", "Target companies", (main) => {
     <div class="field"><label>Company LinkedIn page <span class="hint">optional</span></label><input type="text" name="linkedin" value="${esc(f.linkedin)}" placeholder="linkedin.com/company/acme"></div>
     <div class="field" style="grid-column:span 2"><label>Why them? <span class="hint">optional, your words</span></label><input type="text" name="notes" value="${esc(f.notes)}" placeholder="What draws you to them"></div>
   </div><div class="row"><button class="btn primary" type="submit">Add to my list</button></div></form></div>
-  <div class="card" style="margin-top:14px"><label class="check" style="margin:0"><input type="checkbox" id="tgMySite" ${mySite ? "checked" : ""}>Also read my own site or portfolio when checking fit <span class="hint">uses the first non-LinkedIn link in your Profile</span></label><div style="margin-top:8px">${webPickerHTML()}</div></div>
+  <div class="card solo" style="margin-top:14px"><label class="check" style="margin:0"><input type="checkbox" id="tgMySite" ${mySite ? "checked" : ""}>Also read my own site or portfolio when checking fit <span class="hint">uses the first non-LinkedIn link in your Profile</span></label>${webPickerHTML()}</div>
   <div class="stack" style="margin-top:14px">${items.length ? items.map((t) => `<div class="card" data-tg="${esc(t.id)}">
       <div class="card-head"><h2>${esc(t.name)}${t.role ? ` <span class="muted small">· ${esc(t.role)}</span>` : ""}</h2>
         <div class="row" style="gap:6px"><button class="btn small primary" data-tgfit="${esc(t.id)}"><span class="ai-dot"></span>${t.analysis ? "Re-check my fit" : "Check my fit"}</button><a class="btn small ghost" href="#/companies?c=${encodeURIComponent(t.name)}&role=${encodeURIComponent(t.role || "")}">Company check</a><button class="btn small ghost danger" data-tgdel="${esc(t.id)}">Remove</button></div></div>
@@ -4203,7 +4223,7 @@ function openDocument(doc) {
   delete S.errors[spec.key];
   (S.ui.docIds ||= {})[doc.type] = doc.id;
   if (doc.type === "cover") S.ui.coverDocId = doc.id;
-  if (doc.type === "tailor" && doc.meta?.base) { S.ui.tailorBase = clone(doc.meta.base); S.ui.tailorChanges = computeChanges(doc.meta.base.original, doc.data.resume); }
+  if (doc.type === "tailor" && doc.meta?.base) { S.ui.tailorBase = clone(doc.meta.base); S.ui.tailorChanges = computeChanges(doc.meta.base.original, doc.data.resume, doc.data.missingSkills); }
   if (doc.type === "outreach" && doc.meta?.channel) S.ui.outreachChannel = doc.meta.channel;
   if (spec.tab) openResumes(spec.tab); else go(spec.view);
 }
