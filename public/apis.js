@@ -48,22 +48,33 @@ export function setupApis({ $, esc, api, toast, S, refreshStatus }) {
 
   async function mount(box, { groups, onChange, onLocal }) {
     const inGroups = (svc) => groups.includes(svc.group);
-    const showLocal = groups.includes("AI");
-    const tile = ({ id, group, name, inUse, state, status }) => `<button type="button" class="api-tile ${S.ui.apiOpen === id ? "open" : ""}" data-tile="${esc(id)}" aria-expanded="${S.ui.apiOpen === id}">
-        <span class="api-grp">${esc(group)}</span><span class="api-nm">${state === "ok" || state === "saved" ? '<i class="api-tick">✓</i> ' : ""}${esc(name)}</span>
-        ${inUse ? '<span class="badge good">in use</span>' : ""}<span class="api-st ${state}">${esc(status)}</span></button>`;
+    const GROUP = { LinkedIn: "Web scraping", Contacts: "Email finding", "Job search": "Job sources" };
+    // How much of the allowance is gone: "3 used ........ 97 left of 100".
+    const meter = (u) => {
+      const { used, total, left, unit } = u || {};
+      if (used == null && left == null) return `<span class="usebar unknown"></span><span class="api-num"><span>Plan size not shared</span></span>`;
+      const spent = used ?? (total != null ? total - left : null);
+      const pct = total && spent != null ? Math.min(100, Math.round((spent / total) * 100)) : null;
+      return `<span class="usebar ${pct == null ? "unknown" : pct >= 80 ? "low" : ""}"><span style="width:${pct ? Math.max(3, pct) : 0}%"></span></span>
+        <span class="api-num"><span>${spent != null ? `${amount(spent, unit)} used` : ""}</span><span>${left != null ? `${amount(left, unit)} left${total != null ? ` of ${amount(total, unit)}` : ""}` : ""}</span></span>`;
+    };
+    const tile = ({ id, group, name, inUse, state, status, usage, provider, extra = "" }) => `<div class="api-tile ${S.ui.apiOpen === id ? "open" : ""}" data-tile="${esc(id)}" role="button" tabindex="0" aria-expanded="${S.ui.apiOpen === id}">
+        <span class="api-grp">${esc(GROUP[group] || group)}</span>
+        <span class="api-head"><span class="api-nm">${state === "ok" || state === "saved" ? '<i class="api-tick">✓</i> ' : ""}${esc(name)}</span>${inUse ? '<span class="api-use">In Use</span>' : ""}</span>
+        <span class="api-st ${state}">${esc(status)}</span>${usage === undefined ? extra : meter(usage)}
+        ${provider && !inUse ? `<button type="button" class="btn small" data-useai="${esc(provider)}">Mark as active</button>` : ""}</div>`;
     const WORD = { ok: "Connected", warn: "Some keys failing", bad: "Not working", saved: "Key saved", off: "Not connected" };
     const inUse = (svc) => !!svc.provider && S.settingsProvider === svc.provider;
 
     function draw() {
-      const list = services.filter(inGroups);
-      const shown = list.filter((s) => s.keys.length || inUse(s) || S.ui.apiAll);
-      const rest = list.length - shown.length;
-      const open = list.find((s) => s.field === S.ui.apiOpen);
-      const ai = S.status.ai || {};
-      const localTile = showLocal ? tile({ id: "local", group: "AI · on this computer", name: "Local AI (Ollama)", inUse: S.settingsProvider === "local", state: local?.ok ? "ok" : "off", status: local ? local.text : "Looking…" }) : "";
-      box.innerHTML = `<div class="api-row">${localTile}${shown.map((s) => tile({ id: s.field, group: s.group, name: s.name, inUse: inUse(s), state: s.state, status: WORD[s.state] })).join("")}
-          ${rest || S.ui.apiAll ? `<button type="button" class="api-tile more" data-more>${S.ui.apiAll ? "Show fewer" : `+ Add a service <span class="small muted">${rest} more</span>`}</button>` : ""}</div>
+      // Everything connected is shown; "Add a service" lists the rest of this section's kind.
+      const connected = services.filter((s) => s.keys.length || inUse(s));
+      const others = services.filter((s) => inGroups(s) && !connected.includes(s));
+      const shown = S.ui.apiAll ? [...connected, ...others] : connected;
+      const open = services.find((s) => s.field === S.ui.apiOpen);
+      const localTile = tile({ id: "local", group: "AI", name: "Local AI", inUse: S.settingsProvider === "local", state: local?.ok ? "ok" : "off", status: local ? (local.ok ? "Connected" : local.text) : "Looking…", provider: local?.ok ? "local" : "", extra: local?.ok ? `<span class="api-model">${esc(local.text)}</span>` : "" });
+      box.innerHTML = `<div class="api-row">${localTile}${shown.map((s) => tile({ id: s.field, group: s.group, name: s.name, inUse: inUse(s), state: s.state, status: WORD[s.state], usage: s.keys.length ? s.usage : undefined, provider: s.keys.some((k) => k.on) ? s.provider : "" })).join("")}
+          ${others.length || S.ui.apiAll ? `<button type="button" class="api-tile more" data-more>${S.ui.apiAll ? "Show fewer" : `+ Add a service <span class="small muted">${others.length} more</span>`}</button>` : ""}</div>
         ${open ? card(open) : ""}`;
     }
     const load = async (force) => {
@@ -72,7 +83,7 @@ export function setupApis({ $, esc, api, toast, S, refreshStatus }) {
         S.settingsProvider = s.aiProvider;
         services = r.services;
         if (box.isConnected) draw();
-        if (showLocal) {
+        {
           try {
             const m = await api("POST", "/api/local/models", { baseUrl: s.localBaseUrl });
             local = m.models.length ? { ok: true, text: s.localModel || "Connected" } : { ok: false, text: "No models installed" };
@@ -84,8 +95,9 @@ export function setupApis({ $, esc, api, toast, S, refreshStatus }) {
     const act = async (fn, done) => {
       try { await fn(); if (done) toast(done); await refreshStatus(); onChange(); } catch (e) { toast(e.message, "bad"); }
     };
+    box.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-tile]")) { e.preventDefault(); e.target.click(); } });
     box.addEventListener("click", (e) => {
-      const t = e.target.closest("[data-tile]");
+      const t = !e.target.closest("[data-useai]") && e.target.closest("[data-tile]");
       if (t) {
         if (t.dataset.tile === "local") return onLocal();
         S.ui.apiOpen = S.ui.apiOpen === t.dataset.tile ? "" : t.dataset.tile;

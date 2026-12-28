@@ -3,14 +3,14 @@
 export function setupAnswers({ $, $$, esc, api, toast, rerender, S, uid, save, today, activeResume, jobPickerHTML, hasJob, jobForAI, fmtDate }) {
   const PROMPTS = [
     "How did you get into this work?",
-    "What is a project you're proud of, and what exactly did you do on it?",
-    "Tell me about a time something went wrong and how you handled it.",
+    "A project you're proud of, and your part in it?",
+    "When did something go wrong, and what did you do?",
     "How do you take feedback and revisions?",
     "How do you work with a team or a client?",
     "Which tools do you know best, and how did you learn them?",
     "What are you looking for next?",
     "What do you do outside work?",
-    "When can you start, and what hours or locations work for you?",
+    "When can you start, and which hours or places work?",
   ];
   const draft = { question: "", length: "short", useJob: false };
   let busy = "";
@@ -37,12 +37,16 @@ export function setupAnswers({ $, $$, esc, api, toast, rerender, S, uid, save, t
     const saved = S.answers.items;
     const last = S.ui.answer;
     const asked = new Set(facts().map((f) => f.q));
+    // Answers saved under the earlier, longer wording count for the short one.
+    if (asked.has("What is a project you're proud of, and what exactly did you do on it?")) asked.add(PROMPTS[1]);
+    if (asked.has("When can you start, and what hours or locations work for you?")) asked.add("When can you start, and which hours or places work?");
+    if (asked.has("Tell me about a time something went wrong and how you handled it.")) asked.add(PROMPTS[2]);
     const ask = `<div class="card"><h2>Ask a question</h2>
         <p class="small muted">Paste a question from an application, like “Why do you want to work here?”</p>
-        <div class="field"><textarea id="ansQ" style="min-height:70px" placeholder="Why are you a good fit for this role?">${esc(draft.question)}</textarea></div>
-        <div class="row" style="flex-wrap:wrap">
-          <label class="small muted">Length <select id="ansLen" class="mini">${[["short", "A few sentences"], ["medium", "One or two paragraphs"], ["long", "Detailed"]].map(([v, t]) => `<option value="${v}" ${draft.length === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-          <label class="check" style="margin:0"><input type="checkbox" id="ansUseJob" ${draft.useJob ? "checked" : ""}>About a specific job</label>
+        <div class="field ask-q"><textarea id="ansQ" style="min-height:70px" placeholder="Why are you a good fit for this role?">${esc(draft.question)}</textarea></div>
+        <div class="row ask-row">
+          <div class="ask-len"><label for="ansLen">Length</label><select id="ansLen">${[["short", "A few sentences"], ["medium", "One or two paragraphs"], ["long", "Detailed"]].map(([v, t]) => `<option value="${v}" ${draft.length === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+          <label class="check ask-check"><input type="checkbox" id="ansUseJob" ${draft.useJob ? "checked" : ""}>About a specific job</label>
           <span class="grow"></span>
           <button class="btn primary" id="ansGo" ${busy ? "disabled" : ""}><span class="ai-dot"></span>${busy === "answer" ? "Writing…" : "Draft my answer"}</button>
         </div>
@@ -56,9 +60,9 @@ export function setupAnswers({ $, $$, esc, api, toast, rerender, S, uid, save, t
       </div>`;
     const about = `<div class="card"><h2>About me</h2>
         <p class="small muted">Short, honest, unpolished answers work best. Your <a href="#/profile">profile</a> and <a href="#/resumes">resume</a> are used too.</p>
-        ${facts().map((f) => `<div class="field"><div class="label-row"><label for="f_${f.id}">${esc(f.q)}</label><button class="link danger" data-fact-del="${f.id}">Remove</button></div><textarea id="f_${f.id}" data-fact="${f.id}" style="min-height:60px">${esc(f.a)}</textarea></div>`).join("")}
-        <div class="chips">${PROMPTS.filter((q) => !asked.has(q)).map((q) => `<button class="chip" data-fact-add="${esc(q)}">+ ${esc(q)}</button>`).join("")}</div>
-        <div class="row" style="flex-wrap:nowrap;margin-top:10px"><input type="text" id="factOwn" class="grow" placeholder="Or add your own question or topic" aria-label="Your own question or topic"><button class="btn small" id="factOwnAdd">Add</button></div>
+        ${facts().map((f) => `<div class="field"><div class="label-row"><label class="q" for="f_${f.id}">${esc(f.q)}</label><button class="link danger" data-fact-del="${f.id}">Remove</button></div><textarea id="f_${f.id}" data-fact="${f.id}" style="min-height:60px">${esc(f.a)}</textarea></div>`).join("")}
+        <div class="chips prompts">${PROMPTS.filter((q) => !asked.has(q)).map((q) => `<button class="chip" data-fact-add="${esc(q)}">+ ${esc(q)}</button>`).join("")}</div>
+        <div class="row" style="flex-wrap:nowrap;margin-top:10px"><input type="text" id="factOwn" class="grow" placeholder="Or add your own question or topic" aria-label="Your own question or topic"><button class="btn" id="factOwnAdd">Add</button></div>
       </div>`;
     return { ask, about };
   }

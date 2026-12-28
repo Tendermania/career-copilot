@@ -10,7 +10,7 @@ export function setupLinkedIn({ view, $, $$, esc, api, toast, pageHead, rerender
   ];
   const results = {}; // kept per tool while the app is open
 
-  const avatar = (name, img) => `<span class="co-icon" style="--hue:${hue(name)}">${esc((name || "?").trim().charAt(0).toUpperCase())}${img && /^https:\/\//.test(img) ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>`;
+  const avatar = (name, img) => `<span class="co-icon" style="--hue:${hue(name)}">${esc((name || "?").trim().charAt(0).toUpperCase())}${img && /^https:\/\//.test(img) ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>`;
   const hue = (s) => [...String(s || "")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
   const link = (url, text = "Open ↗") => (/^https?:\/\//.test(url || "") ? `<a class="btn small ghost" href="${esc(url)}" target="_blank" rel="noopener">${text}</a>` : "");
 
@@ -38,13 +38,13 @@ export function setupLinkedIn({ view, $, $$, esc, api, toast, pageHead, rerender
     const preset = { query: tool === "jobs" ? activeFocus().roles?.[0] || "" : "" };
     const field = ([name, label, ph]) => {
       const value = last?.params?.[name] ?? preset[name] ?? (Array.isArray(ph) ? ph[0][0] : "");
-      if (ph === "checkbox") return `<label class="check"><input type="checkbox" name="${name}" ${value ? "checked" : ""}>${label}</label>`;
+      if (ph === "checkbox") return `<label class="check li-check"><input type="checkbox" name="${name}" ${value ? "checked" : ""}>${label}</label>`;
       if (Array.isArray(ph)) return `<div class="field"><label>${label}</label><select name="${name}">${ph.map(([v, t]) => `<option value="${v}" ${value === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>`;
       return `<div class="field"><label>${label}</label><input type="text" name="${name}" value="${esc(value)}" placeholder="${esc(ph)}"></div>`;
     };
     main.innerHTML = `${pageHead("LinkedIn", `Searches public LinkedIn pages through Apify, without signing in to your account. Each search spends a little of your Apify credit (<a href="#/settings?sub=scraping">see usage</a>).`)}
       <div class="tabs" role="tablist">${TOOLS.map(([id, label]) => `<button role="tab" aria-selected="${id === tool}" data-tool="${id}">${label}</button>`).join("")}</div>
-      <form class="card" id="liForm"><p class="small muted" style="margin-top:0">${blurb}</p><div class="grid cols-2">${fields.map(field).join("")}
+      <form class="card li-form" id="liForm"><p class="small muted">${blurb}</p><div class="grid cols-2">${fields.map(field).join("")}
         ${["jobs", "people", "employees", "posts"].includes(tool) ? `<div class="field"><label>How many</label><select name="limit">${[10, 20, 30, 50].map((n) => `<option ${n === (last?.params?.limit || 20) ? "selected" : ""}>${n}</option>`).join("")}</select></div>` : ""}</div>
         <button class="btn primary">Search</button></form>
       <div id="liOut" style="margin-top:14px"></div>`;

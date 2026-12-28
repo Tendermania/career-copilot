@@ -81,7 +81,7 @@
     btn.addEventListener('keydown', (e) => { if (pop && popFor === btn && pop._key) { pop._key(e); return; } if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); open(); } });
   }
   const scan = (root = document) => root.querySelectorAll && root.querySelectorAll('select:not([data-nods])').forEach(enhance);
-  let t = null; new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => scan(), 0); }).observe(document.documentElement, { childList: true, subtree: true });
+  new MutationObserver(() => scan()).observe(document.documentElement, { childList: true, subtree: true });
   scan();
 })();
 

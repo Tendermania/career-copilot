@@ -121,6 +121,7 @@ async function loadAll() {
   S.leads.items ||= [];
   S.profile.focuses ||= [];
   S.resumes.items ||= [];
+  S.resumes.trash ||= [];
   S.tracker.items ||= [];
   S.savedJobs.items ||= [];
   S.documents.items ||= [];
@@ -658,16 +659,17 @@ function bindResumeExport(root, id, getResume, fileId = "") {
 }
 
 // ================= Shared pickers =================
+const pickable = (t) => !t.archived && (t.status === "saved" || !!t.description);
 function jobOptions() {
   const saved = S.savedJobs.items.map((j) => `<option value="saved:${esc(j.id)}">${esc(j.title)} — ${esc(j.company)}</option>`).join("");
-  const tracked = S.tracker.items.filter((t) => t.description).map((t) => `<option value="tracker:${esc(t.id)}">${esc(t.role)} — ${esc(t.company)} (tracker)</option>`).join("");
+  const tracked = S.tracker.items.filter(pickable).map((t) => `<option value="tracker:${esc(t.id)}">${esc(t.role)} — ${esc(t.company)} (${t.status === "saved" ? "pending" : "tracker"})</option>`).join("");
   return `<option value="">Pick a saved job…</option>${saved}${tracked}`;
 }
 
 function jobPickerHTML(prefix, { compact = false } = {}) {
   const j = S.ui.job;
   return `<div class="job-picker" data-jp="${prefix}">
-    ${S.savedJobs.items.length || S.tracker.items.some((t) => t.description) ? `<div class="field"><select data-jsel aria-label="Pick a saved job">${jobOptions()}</select></div>` : ""}
+    ${S.savedJobs.items.length || S.tracker.items.some(pickable) ? `<div class="field"><select data-jsel aria-label="Pick a saved job">${jobOptions()}</select></div>` : ""}
     <div class="grid cols-2"><div class="field"><label>Job title</label><input type="text" data-jf="title" value="${esc(j.title)}" placeholder="${esc(fh("jobTitle"))}"></div>
     <div class="field"><label>Company</label><input type="text" data-jf="company" value="${esc(j.company)}" placeholder="Studio or company"></div></div>
     <div class="field"><label>Job description <span class="hint">paste the whole posting</span></label><textarea data-jf="description" class="${compact ? "" : "tall"}" placeholder="Paste the job posting here…">${esc(j.description)}</textarea></div>
@@ -795,10 +797,10 @@ const ICONS = {
 };
 const VIEWS = {};
 const NAV = [
-  ["Overview", ["dashboard", "profile", "interests", "resumes"]],
+  ["Overview", ["dashboard", "profile", "interests", "resumes", "tracker"]],
   ["Apply", ["jobs", "linkedin", "inbox", "companies", "targets"]],
   ["Reach out", ["networking", "cover", "interview"]],
-  ["Manage", ["tracker", "library", "settings"]],
+  ["Manage", ["library", "settings"]],
 ];
 function view(id, title, render) {
   VIEWS[id] = { id, title, render };
@@ -860,7 +862,7 @@ const pageHead = (title, sub, actions = "") => `<div class="page-head"><div><h1>
 // ================= Dashboard =================
 const STATUSES = ["saved", "applied", "responded", "interviewing", "offer", "accepted", "working", "rejected", "ghosted", "withdrawn", "ended"];
 const ROLE_STATUSES = ["accepted", "working"]; // shown in the Current roles area, not on the application board
-const STATUS_LABEL = { saved: "Saved", applied: "Applied", interviewing: "Interviewing", offer: "Offer", rejected: "Rejected", ghosted: "Ghosted", responded: "Responded", withdrawn: "Withdrawn", accepted: "Accepted (not started)", working: "Currently working", ended: "Ended" };
+const STATUS_LABEL = { saved: "Pending", applied: "Applied", interviewing: "Interviewing", offer: "Offer", rejected: "Rejected", ghosted: "Ghosted", responded: "Responded", withdrawn: "Withdrawn", accepted: "Accepted (not started)", working: "Currently working", ended: "Ended" };
 // Days after applying that the follow-up reminder appears (Settings, default 5).
 const followUpDays = () => Math.min(60, Math.max(1, Number(S.status?.followUpDays) || 5));
 const dayAfter = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
@@ -1279,7 +1281,7 @@ function openResumes(tab) {
 view("resumes", "Resumes", (main, params) => {
   if (params.get("tab")) { S.ui.resTab = params.get("tab"); history.replaceState(null, "", "#/resumes"); }
   const items = S.resumes.items;
-  const tab = items.length && RES_TABS.some(([id]) => id === S.ui.resTab) ? S.ui.resTab : "my";
+  const tab = S.resumes.items.length && RES_TABS.some(([id]) => id === S.ui.resTab) ? S.ui.resTab : "my";
   const head = `${pageHead("Resumes", "Keep several versions, tailor one to a job and check how it reads. Uploads stay on this computer.")}
   <div class="tabs" role="tablist">${RES_TABS.map(([id, label]) => `<button type="button" role="tab" aria-selected="${id === tab}" data-restab="${id}">${label}</button>`).join("")}</div>`;
   const bindTabs = () => $$("[data-restab]", main).forEach((b) => b.addEventListener("click", () => openResumes(b.dataset.restab)));
@@ -1291,6 +1293,8 @@ view("resumes", "Resumes", (main, params) => {
   }
   S.ui.resumeSel = resumeById(S.ui.resumeSel)?.id || S.resumes.activeId || items[0]?.id;
   const sel = resumeById(S.ui.resumeSel);
+  const picked = (S.ui.resPicked ||= new Set());
+  for (const id of [...picked]) if (!resumeById(id)) picked.delete(id);
   main.innerHTML = `${head}
   <div class="split">
     <div class="stack">
@@ -1304,11 +1308,16 @@ view("resumes", "Resumes", (main, params) => {
         </details>
       </div>
       <div class="card"><h2>Versions</h2>
-        ${items.length ? `<ul class="list">${items.map((r) => `<li><div class="row"><label class="check" style="margin:0" title="Make active"><input type="radio" name="activeRes" value="${esc(r.id)}" ${r.id === S.resumes.activeId ? "checked" : ""}><span class="sr-only">Active</span></label>
-          <button class="btn ghost small grow" style="justify-content:flex-start;text-align:left;white-space:normal" data-open="${esc(r.id)}"><b>${esc(r.name)}</b></button>
+        ${items.length ? `<div class="pick-bar"><label class="check"><input type="checkbox" id="resPickAll" ${picked.size === items.length ? "checked" : ""}>Select all</label><span class="grow"></span>${picked.size ? `<button class="btn small danger" id="resTrashPicked">Move ${picked.size} to trash</button>` : ""}</div>
+        <ul class="list">${items.map((r) => `<li><div class="ver-row"><input type="checkbox" data-rpick="${esc(r.id)}" ${picked.has(r.id) ? "checked" : ""} aria-label="Select ${esc(r.name)}">
+          <button class="btn ghost small grow ver-name" data-open="${esc(r.id)}"><b>${esc(r.name)}</b></button>
           ${r.id === sel?.id ? '<span class="badge accent">open</span>' : ""}</div>
           <div class="small muted ver-meta">${fmtDate(r.createdAt)} · ${esc(r.source === "tailored" ? `tailored${r.job?.company ? ` for ${r.job.company}` : ""}` : r.meta?.type?.toUpperCase() || "pasted")}${r.structured ? " · structured" : ""}${r.id === S.resumes.activeId ? " · <b>active</b>" : ""}</div></li>`).join("")}</ul>` : `<p class="muted">No resumes yet.</p>`}
       </div>
+      ${S.resumes.trash.length ? `<details class="card trash" ${S.ui.trashOpen ? "open" : ""}><summary><b>Trash (${S.resumes.trash.length})</b></summary>
+        <ul class="list">${S.resumes.trash.map((r) => `<li><div class="ver-row"><span class="grow"><b>${esc(r.name)}</b><span class="small muted block">Deleted ${fmtDate(r.deletedAt)}</span></span>
+          <button class="btn small" data-restore-res="${esc(r.id)}">Restore</button><button class="btn small ghost danger" data-purge="${esc(r.id)}">Delete forever</button></div></li>`).join("")}</ul>
+        <div class="row end" style="margin-top:10px"><button class="btn small ghost danger" id="emptyTrash">Empty trash</button></div></details>` : ""}
     </div>
     <div class="stack">${sel ? resumeDetailHTML(sel) : `<div class="card empty">Add a resume to see it here.</div>`}</div>
   </div>`;
@@ -1333,22 +1342,74 @@ view("resumes", "Resumes", (main, params) => {
     if (S.status.aiReady) structureResume(item);
   });
   main.addEventListener("change", (e) => {
-    if (e.target.name === "activeRes") { S.resumes.activeId = e.target.value; save("resumes"); toast("Active resume set"); rerender(); }
+    if (e.target.id === "resPickAll") { if (e.target.checked) items.forEach((r) => picked.add(r.id)); else picked.clear(); rerender(); }
+    const id = e.target.dataset.rpick;
+    if (id) { if (e.target.checked) picked.add(id); else picked.delete(id); rerender(); }
   });
+  $(".trash", main)?.addEventListener("toggle", (e) => { S.ui.trashOpen = e.target.open; });
   main.addEventListener("click", (e) => {
+    if (e.target.closest("#resTrashPicked")) {
+      const names = items.filter((r) => picked.has(r.id)).map((r) => `• ${r.name}`);
+      if (confirm(`Move these to the trash? You can restore them later.\n\n${names.join("\n")}`)) trashResumes([...picked]);
+      return;
+    }
+    const back = e.target.closest("[data-restore-res]");
+    if (back) return restoreResume(back.dataset.restoreRes);
+    const purge = e.target.closest("[data-purge]");
+    if (purge) {
+      const r = S.resumes.trash.find((x) => x.id === purge.dataset.purge);
+      if (r && confirm(`Permanently delete “${r.name}”? This can't be undone.`)) purgeResumes([r.id]);
+      return;
+    }
+    if (e.target.closest("#emptyTrash")) {
+      if (confirm(`Permanently delete everything in the trash (${S.resumes.trash.length})? This can't be undone.`)) purgeResumes(S.resumes.trash.map((r) => r.id));
+      return;
+    }
     const o = e.target.closest("[data-open]");
     if (o) { S.ui.resumeSel = o.dataset.open; S.ui.resumeTab = null; rerender(); }
   });
   if (sel) bindResumeDetail(main, sel);
 });
 
+// Deleting moves a resume to the trash; only "Delete forever" removes it and its uploaded file.
+function trashResumes(ids) {
+  const gone = S.resumes.items.filter((r) => ids.includes(r.id));
+  S.resumes.trash.unshift(...gone.map((r) => ({ ...r, deletedAt: new Date().toISOString() })));
+  S.resumes.items = S.resumes.items.filter((r) => !ids.includes(r.id));
+  if (ids.includes(S.resumes.activeId)) S.resumes.activeId = S.resumes.items[0]?.id || null;
+  if (ids.includes(S.ui.resumeSel)) S.ui.resumeSel = null;
+  S.ui.resPicked?.clear();
+  save("resumes");
+  toast(`Moved ${gone.length > 1 ? `${gone.length} resumes` : `“${gone[0]?.name}”`} to the trash`);
+  rerender();
+}
+function restoreResume(id) {
+  const r = S.resumes.trash.find((x) => x.id === id);
+  if (!r) return;
+  delete r.deletedAt;
+  S.resumes.trash = S.resumes.trash.filter((x) => x !== r);
+  S.resumes.items.unshift(r);
+  S.resumes.activeId ||= r.id;
+  S.ui.resumeSel = r.id;
+  save("resumes");
+  toast(`Restored “${r.name}”`);
+  rerender();
+}
+function purgeResumes(ids) {
+  const gone = S.resumes.trash.filter((r) => ids.includes(r.id));
+  S.resumes.trash = S.resumes.trash.filter((r) => !ids.includes(r.id));
+  const kept = [...S.resumes.items, ...S.resumes.trash];
+  for (const f of new Set(gone.map((r) => r.fileId).filter(Boolean))) if (!kept.some((r) => r.fileId === f)) api("DELETE", `/api/resume-file/${f}`).catch(() => {});
+  save("resumes");
+  rerender();
+}
 function resumeDetailHTML(r) {
   const pdfFile = r.fileId && r.meta?.type === "pdf" ? r.fileId : "";
   const tab = S.ui.resumeTab || (r.structured || pdfFile ? "preview" : "text");
   const m = r.meta || {};
   const warn = [m.hasTables && "tables", m.hasImages && "images", m.multiColumn && "multiple columns"].filter(Boolean);
-  return `<div class="card"><div class="card-head"><input type="text" id="resName" value="${esc(r.name)}" aria-label="Version name" style="font-weight:700;max-width:360px"><span class="spacer"></span>
-      <button class="btn small" id="resDup">Duplicate</button><button class="btn small ghost danger" id="resDel">Delete</button></div>
+  return `<div class="card"><div class="card-head res-head"><input type="text" id="resName" value="${esc(r.name)}" aria-label="Version name" style="font-weight:700;max-width:360px"><span class="spacer"></span>
+      ${r.id === S.resumes.activeId ? '<span class="badge good" title="Used by job search, cover letters and tailoring">Active</span>' : '<button class="btn small" id="resActive">Set as active</button>'}<button class="btn small" id="resDup">Duplicate</button><button class="btn small ghost danger" id="resDel">Move to trash</button></div>
     <div class="row small muted" style="margin-bottom:10px">${m.type ? `<span class="badge">${esc(m.type.toUpperCase())}</span>` : ""}${m.pages ? `<span>${m.pages} page${m.pages > 1 ? "s" : ""}</span>` : ""}<span>${(r.text || "").split(/\s+/).filter(Boolean).length} words</span>
       ${warn.length ? `<span class="badge warn">has ${warn.join(", ")}</span>` : ""}<button class="btn small primary" id="resTailor">Tailor to a job</button><a href="#/resumes?tab=ats" class="small">ATS check →</a>${r.fileId ? `<a href="/api/resume-file/${r.fileId}" target="_blank" class="small">Open original file</a>` : ""}</div>
     ${(m.warnings || []).map((w) => `<div class="notice warn small" style="margin-bottom:8px">${esc(w)}</div>`).join("")}
@@ -1365,15 +1426,8 @@ function resumeDetailHTML(r) {
 function bindResumeDetail(main, r) {
   $("#resTailor")?.addEventListener("click", () => { S.ui.resumeId = r.id; openResumes("tailor"); });
   $("#resName").addEventListener("input", (e) => { r.name = e.target.value; save("resumes"); });
-  $("#resDel").addEventListener("click", () => {
-    if (!confirm(`Delete “${r.name}”? This can't be undone.`)) return;
-    S.resumes.items = S.resumes.items.filter((x) => x.id !== r.id);
-    if (r.fileId && !S.resumes.items.some((x) => x.fileId === r.fileId)) api("DELETE", `/api/resume-file/${r.fileId}`).catch(() => {});
-    if (S.resumes.activeId === r.id) S.resumes.activeId = S.resumes.items[0]?.id || null;
-    S.ui.resumeSel = null;
-    save("resumes");
-    rerender();
-  });
+  $("#resDel").addEventListener("click", () => trashResumes([r.id]));
+  $("#resActive")?.addEventListener("click", () => { S.resumes.activeId = r.id; save("resumes"); toast("Active resume set"); rerender(); });
   $("#resDup").addEventListener("click", () => {
     const c = { ...clone(r), id: uid(), name: `${r.name} (copy)`, createdAt: new Date().toISOString() };
     S.resumes.items.unshift(c);
@@ -1540,7 +1594,8 @@ function tailorTab(main, box) {
   const t = S.ui.tailorOpts ||= { intensity: "balanced", keepLength: true, facts: "", notes: "" };
   box.innerHTML = `<p class="muted tab-intro">Pick or paste a job, then press <b>Tailor resume</b>. ${esc(AiName())} rewrites your resume for that job and keeps its format; you approve each change.</p>
   <div class="split">
-    <div class="card"><h2>1. The job</h2>${jobPickerHTML("ev")}</div>
+    <div class="card"><h2>1. The job</h2>${jobPickerHTML("ev")}
+      <div class="row"><button class="btn" id="tPending" title="Keep this job in your tracker as something you haven't applied to yet">Save as pending</button><a class="small" href="#/tracker">Open tracker</a></div></div>
     <div class="stack">
       <div class="card"><h2>2. Your resume</h2>${resumePickerHTML()}<div id="evAts"></div>
         <div class="row" style="margin-top:12px"><button class="btn primary" id="tRun"><span class="ai-dot"></span>Tailor resume</button><button class="btn" id="evRun" title="Fit score, what a recruiter sees in 6 seconds, strengths, gaps and questions only you can answer"><span class="ai-dot"></span>Evaluate my fit</button></div>
@@ -1566,6 +1621,15 @@ function tailorTab(main, box) {
   bindJobPicker(main, debounce(drawAts, 600));
   bindResumePicker(main, drawAts);
   drawAts();
+  $("#tPending").addEventListener("click", () => {
+    const j = S.ui.job;
+    if (!j.title.trim() || !j.company.trim()) return toast("Add the job title and company first.", "bad");
+    const had = trackedFor(j);
+    const t = trackJob(j, "saved", { resumeId: pickedResume()?.id || "" });
+    if (!t.description && j.description) { t.description = j.description; save("tracker"); }
+    toast(had ? `Already in your tracker (${STATUS_LABEL[t.status]})` : "Saved to your tracker as pending");
+    renderNav();
+  });
   $("#evRun").addEventListener("click", async () => {
     const r = pickedResume();
     if (!r) return toast("Add a resume first.", "bad");
@@ -1624,8 +1688,8 @@ slots.evaluate = {
       <hr><h4>Section by section</h4><ul class="list">${d.sectionFeedback.map((s) => `<li><b>${esc(s.section)}:</b> <span contenteditable="true">${esc(s.feedback)}</span></li>`).join("")}</ul>
       <hr><h4>Portfolio / reel</h4><p contenteditable="true">${esc(d.portfolioAdvice)}</p>
       ${d.questionsForYou?.length ? `<hr><h4>Questions only you can answer</h4><p class="small muted">Your answers are passed to tailoring as true facts. Skip any you'd rather not answer.</p>
-        ${d.questionsForYou.map((q, i) => `<div class="field"><label>${esc(q)}</label><textarea data-ans="${i}" style="min-height:56px">${esc(S.ui.evalAnswers?.[i]?.a || "")}</textarea></div>`).join("")}` : ""}
-      <div class="row end"><button class="btn small" data-track="saved">Track this job</button><button class="btn small" data-track="applied">I applied</button><button class="btn small" id="evSave">Save evaluation</button></div></div>`;
+        ${d.questionsForYou.map((q, i) => `<div class="field"><label class="q">${esc(q)}</label><textarea data-ans="${i}" style="min-height:56px">${esc(S.ui.evalAnswers?.[i]?.a || "")}</textarea></div>`).join("")}` : ""}
+      <div class="row end"><button class="btn small" data-track="saved">Save as pending</button><button class="btn small" data-track="applied">I applied</button><button class="btn small" id="evSave">Save evaluation</button></div></div>`;
   },
   bind: (el, r) => {
     S.ui.evalAnswers ||= [];
@@ -1786,7 +1850,16 @@ slots.tailor = {
       S.resumes.items.unshift(item);
       save("resumes");
       S.ui.resumeSel = item.id;
-      toast("Saved as a new version");
+      let note = "Saved as a new version";
+      if (base.job?.title && base.job?.company) {
+        const had = trackedFor(base.job);
+        const t = trackJob(base.job, "saved");
+        t.resumeId = item.id;
+        save("tracker");
+        renderNav();
+        if (!had) note += ", and added the job to your tracker as pending";
+      }
+      toast(note);
       if (confirm("Saved. Open it in Resumes?")) openResumes("my");
     });
   },
@@ -2377,13 +2450,13 @@ view("companies", "Companies", (main, params) => {
   const cached = Object.values(S.companies || {}).sort((a, b) => new Date(b.fetchedAt) - new Date(a.fetchedAt));
   main.innerHTML = `${pageHead("Company check", `Before you apply: ratings from Glassdoor, Indeed and others (with links), how they treat contractors, pay, interview process, recent layoffs or news, and red flags. ${AiName()} searches the web; results are cached for 14 days.`)}
   ${S.status.ai?.webSearch === false ? `<div class="notice info" style="margin-bottom:14px"><div class="grow">Company check needs web search. Pick a search provider (and add its key if it needs one) in Settings. Earlier results still show below.</div><a class="btn small" href="#/settings">Settings</a></div>` : ""}
-  <div class="card"><div class="grid cols-3">
+  <div class="card co-form"><div class="grid cols-3">
     <div class="field"><label>Company</label><input type="text" id="coName" value="${esc(S.ui.company || "")}" placeholder="e.g. Buck, Duolingo"></div>
     <div class="field"><label>Role <span class="hint">optional</span></label><input type="text" id="coRole" value="${esc(S.ui.companyRole || "")}"></div>
-    <div class="field" style="grid-column:1 / -1"><label>Company website <span class="hint">optional: I read its About / Values pages myself, as well as or instead of searching</span></label><div class="row" style="flex-wrap:nowrap;margin-top:10px"><input type="text" id="coUrl" value="${esc(S.ui.companyUrl || "")}" placeholder="acme.com"><label class="check" style="margin:0;white-space:nowrap"><input type="checkbox" id="coSiteOnly" ${S.ui.companySiteOnly ? "checked" : ""}>Only these pages</label></div>
-      <input type="text" id="coLi" style="margin-top:12px" value="${esc(S.ui.companyLinkedin || "")}" placeholder="linkedin.com/company/acme (optional, for companies without a site)"></div>
+    <div class="field" style="grid-column:1 / -1"><label>Company website <span class="hint">optional: I read its About / Values pages myself, as well as or instead of searching</span></label><div class="row" style="flex-wrap:nowrap"><input type="text" id="coUrl" value="${esc(S.ui.companyUrl || "")}" placeholder="acme.com"><label class="check" style="margin:0;white-space:nowrap"><input type="checkbox" id="coSiteOnly" ${S.ui.companySiteOnly ? "checked" : ""}>Only these pages</label></div>
+      <input type="text" id="coLi" style="margin-top:20px" value="${esc(S.ui.companyLinkedin || "")}" placeholder="linkedin.com/company/acme (optional, for companies without a site)"></div>
     <div style="grid-column:1 / -1">${webPickerHTML()}</div>
-    <div class="field" style="align-self:end"><div class="row"><button class="btn primary" id="coRun"><span class="ai-dot"></span>Research</button><label class="check" style="margin:0"><input type="checkbox" id="coFresh">Ignore cache</label></div></div>
+    <div class="field" style="align-self:end;margin-top:14px"><div class="row" style="gap:22px"><button class="btn primary" id="coRun"><span class="ai-dot"></span>Research</button><label class="check" style="margin:0"><input type="checkbox" id="coFresh">Ignore cache</label></div></div>
   </div></div>
   <div style="margin-top:14px">${slotHTML("company")}</div>
   ${cached.length ? `<div class="card" style="margin-top:14px"><h2>Researched before</h2><div class="chips">${cached.map((c) => `<button class="chip" data-co="${esc(c.data?.company || "")}">${esc(c.data?.company || "?")} <span class="faint">${ago(c.fetchedAt)}</span></button>`).join("")}</div></div>` : ""}`;
@@ -2732,19 +2805,19 @@ function leadsTabHTML() {
   const st = S.net.stats, f = S.ui.lf ||= { status: "", rating: "", text: "", sort: "quality", company: "" };
   const shown = filteredLeads();
   const coName = f.company ? S.net.companies.find((c) => c.key === f.company)?.name : "";
-  return `<div class="grid cols-4">
+  return `<div class="grid cols-4 lead-stats">
       <div class="card"><div class="stat">${st.leads}</div><div class="stat-label">Leads</div></div>
       <div class="card"><div class="stat">${st.high}</div><div class="stat-label">High quality</div></div>
       <div class="card"><div class="stat" style="color:${st.due ? "var(--bad)" : "inherit"}">${st.due}</div><div class="stat-label">Actions due</div></div>
       <div class="card"><div class="stat">${st.talking}</div><div class="stat-label">In conversation · ${st.waiting} awaiting reply</div></div>
     </div>
-    <div class="card toolbar" style="margin-top:14px"><div class="row">
-      <input type="search" id="lfText" placeholder="Search name, company, notes…" value="${esc(f.text)}" style="max-width:260px">
+    <div class="card toolbar lead-bar" style="margin-top:14px"><div class="row">
+      <input type="search" id="lfText" placeholder="Search leads…" value="${esc(f.text)}" style="max-width:260px">
       <select id="lfStatus" class="mini" aria-label="Status"><option value="">Any status</option><option value="active" ${f.status === "active" ? "selected" : ""}>Active (not dead or quiet)</option>${LEAD_STATUSES.map((s) => `<option value="${s}" ${f.status === s ? "selected" : ""}>${LEAD_STATUS_LABEL[s]}</option>`).join("")}</select>
       <select id="lfRating" class="mini" aria-label="Rating"><option value="">Any rating</option>${[["good", "Good leads"], ["maybe", "Maybe"], ["not", "Not a fit"], ["unrated", "Not rated yet"], ["hide-not", "Hide “not a fit”"]].map(([v, l]) => `<option value="${v}" ${f.rating === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       <select id="lfSort" class="mini" aria-label="Sort">${[["quality", "Best quality first"], ["due", "Next action date"], ["recent", "Recently added"], ["company", "Company"], ["name", "Name"]].map(([v, l]) => `<option value="${v}" ${f.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       ${coName ? `<span class="chip">At ${esc(coName)}<button id="lfCoClear" aria-label="Clear company filter">✕</button></span>` : ""}
-      <span class="grow"></span><button class="btn small" id="leadCsv">Export CSV</button><button class="btn primary small" id="leadAdd">+ Add lead</button>
+      <span class="grow"></span><span class="tool-btns"><button class="btn" id="leadCsv">Export CSV</button><button class="btn primary" id="leadAdd">+ Add lead</button></span>
     </div></div>
     <div style="margin-top:14px">${slotHTML("leadplan")}</div>
     ${!S.leads.items.length ? `<div class="card empty">No leads yet. Add people you know by hand, or import your LinkedIn connections and Career Copilot will pick out the ones at companies you're pursuing.<div class="row" style="justify-content:center;margin-top:12px"><button class="btn primary" data-nt="connections">Find leads in my LinkedIn connections</button></div></div>`
@@ -3368,7 +3441,7 @@ slots.revise = {
     const rv = S.ui.rev || {};
     return `<div class="notice good small" style="margin-top:10px"><div class="grow"><b>Revised.</b><ul class="plain">${(d.changes || []).map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div></div>
       ${d.questionsForYou?.length ? `<h4 style="margin-top:12px">Questions that would make it more personal <span class="hint">answer any; they go into your next revision</span></h4>
-        ${d.questionsForYou.map((q, i) => `<div class="field"><label>${esc(q)}</label><textarea data-rq="${i}" style="min-height:52px">${esc(rv.answers?.[q] || "")}</textarea></div>`).join("")}` : ""}`;
+        ${d.questionsForYou.map((q, i) => `<div class="field"><label class="q">${esc(q)}</label><textarea data-rq="${i}" style="min-height:52px">${esc(rv.answers?.[q] || "")}</textarea></div>`).join("")}` : ""}`;
   },
   bind: (el, r) => {
     el.addEventListener("input", (e) => {
@@ -3663,8 +3736,8 @@ function editApplication(t = null, preset = null) {
     <div class="autofill" id="autofill">
       <div class="autofill-head"><b>Autofill</b><span class="hint">skip the typing: give me the posting and I'll fill in what I can</span></div>
       <div class="autofill-row">
-        <div class="shot-drop" id="shotDrop" tabindex="0" role="button" aria-label="Add a screenshot of the job"><input type="file" accept="image/*" id="shotFile" hidden><span><b>Screenshot</b> · paste (Ctrl+V), drop, or click</span></div>
-        <div class="url-fetch"><input type="url" id="afUrl" placeholder="…or paste the posting's link" value="${esc(t.url)}"><button type="button" class="btn small" id="afGo">Fetch</button></div>
+        <div class="shot-drop" id="shotDrop" tabindex="0" role="button" aria-label="Add a screenshot of the job" title="Click, drop an image, or paste with Ctrl+V"><input type="file" accept="image/*" id="shotFile" hidden><span><b>Screenshot</b></span></div>
+        <div class="url-fetch"><input type="url" id="afUrl" placeholder="…or paste the posting's link" value="${esc(t.url)}"><button type="button" class="btn" id="afGo">Fetch</button></div>
       </div>
       <div class="autofill-msg small" id="afMsg" hidden></div>
     </div>
@@ -3683,7 +3756,7 @@ function editApplication(t = null, preset = null) {
       <div class="field"><label>Resume used</label><select name="resumeId"><option value="">—</option>${S.resumes.items.map((r) => `<option value="${esc(r.id)}" ${t.resumeId === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></div>
       <div class="field"><label>Cover letter used</label><select name="coverId"><option value="">—</option>${covers.map((c) => `<option value="${esc(c.id)}" ${t.coverId === c.id ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select></div>
     </div>
-    <div class="field"><div class="label-row"><label>Contacts <span class="hint">recruiter, referrer, hiring manager</span></label><button type="button" class="btn small" id="findContact"><span class="ai-dot"></span>Find a contact</button></div><textarea name="contacts" style="min-height:60px">${esc(t.contacts)}</textarea></div>
+    <div class="field contacts-field"><div class="label-row"><label>Contacts <span class="hint">recruiter, referrer, hiring manager</span></label><button type="button" class="btn small" id="findContact"><span class="ai-dot"></span>Find a contact</button></div><textarea name="contacts" style="min-height:60px">${esc(t.contacts)}</textarea></div>
     <div class="field"><label>Notes</label><textarea name="notes">${esc(t.notes)}</textarea></div>
     ${peopleAtHTML(t.company)}
     <details><summary class="small" style="cursor:pointer">Job description</summary><textarea name="description" class="tall" style="margin-top:6px">${esc(t.description)}</textarea></details>
@@ -3702,6 +3775,7 @@ function editApplication(t = null, preset = null) {
         $$("[data-rolefield]", dlg).forEach((el, i) => { el.hidden = i === 0 ? !["accepted", "working", "ended"].includes(sv) : !["working", "ended"].includes(sv); });
         if (sv === "working" && !f.startAt.value) f.startAt.value = today();
         if (sv === "ended" && !f.endAt.value) f.endAt.value = today();
+        if (sv === "saved") f.appliedAt.value = f.followUpAt.value = "";
         if (f.status.value === "applied" && !f.appliedAt.value) f.appliedAt.value = today();
         if (["applied", "interviewing"].includes(f.status.value) && !f.followUpAt.value) f.followUpAt.value = dayAfter(f.appliedAt.value || today(), followUpDays());
       });
@@ -3722,6 +3796,7 @@ function editApplication(t = null, preset = null) {
         if (fd.status !== t.status || isNew) (t.history ||= []).push({ status: fd.status, at: new Date().toISOString() });
         const dateMoved = fd.followUpAt !== (t.followUpAt || "");
         Object.assign(t, fd);
+        if (t.status === "saved") Object.assign(t, { appliedAt: "", followUpAt: "" });
         if (f.dataset.logo) t.logo = f.dataset.logo;
         if (dateMoved) delete t.followUpDone; // a new reminder date makes the reminder live again
         if (t.archived) t.archived = true;
@@ -3763,7 +3838,7 @@ function archiveApp(id, on = true) {
   if (on) t.archivedAt = new Date().toISOString(); else delete t.archivedAt;
   save("tracker");
   S.net = null;
-  toast(on ? "Archived. Find it under Show → Archived." : "Restored");
+  toast(on ? "Archived. Find it under Archived." : "Restored");
   renderNav();
   rerender();
 }
@@ -3808,8 +3883,18 @@ function logoSources(t) {
 }
 function companyIcon(t) {
   const src = logoSources(t)[0];
-  return `<span class="co-icon" style="--hue:${hueOf(t.company)}">${esc(String(t.company || "?").trim().charAt(0).toUpperCase())}${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>`;
+  return `<span class="co-icon" style="--hue:${hueOf(t.company)}">${esc(String(t.company || "?").trim().charAt(0).toUpperCase())}${src ? `<img src="${esc(src)}" alt="" referrerpolicy="no-referrer"${shownLogos.has(src) ? ' class="ok"' : ""} onerror="this.remove()">` : ""}</span>`;
 }
+// A logo covers the initial only once it has really loaded, so a redraw never flashes an empty white box.
+// Tiny favicons are dropped: stretched to icon size they look broken.
+const shownLogos = new Set();
+document.addEventListener("load", (e) => {
+  const img = e.target;
+  if (!img.matches?.(".co-icon img")) return;
+  if (img.naturalWidth && img.naturalWidth < 24) return img.remove();
+  shownLogos.add(img.getAttribute("src"));
+  img.classList.add("ok");
+}, true);
 const logoTried = new Set();
 async function keepLogos() {
   let changed = false;
@@ -3831,7 +3916,7 @@ async function keepLogos() {
 // ---------- Job tracker: a LinkedIn-style list (or a board), filtered by stage ----------
 const STAGES = [
   ["all", "All", null],
-  ["saved", "Saved", ["saved"]],
+  ["saved", "Pending", ["saved"]],
   ["applied", "Applied", ["applied"]],
   ["responded", "In progress", ["responded"]],
   ["interviewing", "Interview", ["interviewing"]],
@@ -3893,7 +3978,7 @@ view("tracker", "Tracker", (main) => {
     <button data-tact="archive" data-id="${esc(t.id)}">${t.archived ? "Restore" : "Archive"}</button>
     <button class="danger" data-tact="delete" data-id="${esc(t.id)}">Delete</button></div></details>`;
 
-  const when = (t) => (t.status === "saved" ? `Saved ${since(t.savedAt)}` : t.appliedAt ? `Applied ${since(t.appliedAt)}` : STATUS_LABEL[t.status]);
+  const when = (t) => (t.status === "saved" ? `Added ${since(t.savedAt)}` : t.appliedAt ? `Applied ${since(t.appliedAt)}` : STATUS_LABEL[t.status]);
   const notes = (t) => (S.ui.noteFor === t.id
     ? `<textarea class="note-edit" data-note="${esc(t.id)}" aria-label="Note about ${esc(t.company)}" placeholder="Who you talked to, what you sent…">${esc(t.notes)}</textarea>`
     : t.notes ? `<button class="note-text" data-noteopen="${esc(t.id)}" title="Edit note">${esc(t.notes)}</button>`
@@ -3902,6 +3987,7 @@ view("tracker", "Tracker", (main) => {
     if (t.archived) return "";
     if (isFollowUpDue(t)) return `<div class="followup" title="It's been ${followUpDays()}+ days since you applied"><span>⏰ Follow up</span><button class="link" data-tact="fudone" data-id="${esc(t.id)}" aria-label="Clear this reminder for good">Clear</button></div>`;
     if (t.status === "applied" && (!t.askAfter || t.askAfter <= today())) return `<div class="heard"><span>Did you hear back?</span><button class="pill-btn" data-heard="yes" data-id="${esc(t.id)}">Yes</button><button class="pill-btn" data-heard="no" data-id="${esc(t.id)}">Not yet</button></div>`;
+    if (t.status === "saved") return `<div class="heard"><span>Not applied yet</span><button class="pill-btn" data-tact="tailor" data-id="${esc(t.id)}">Tailor resume</button><button class="pill-btn" data-move="applied" data-id="${esc(t.id)}">I applied</button></div>`;
     return `<span class="badge st-chip st-${t.status}">${STATUS_LABEL[t.status]}</span>`;
   };
   const row = (t) => {
@@ -4012,7 +4098,7 @@ view("tracker", "Tracker", (main) => {
       const act = hit.dataset.tact;
       if (act === "fudone") { x.followUpDone = true; return commit(); }
       if (act === "edit") return editApplication(x);
-      if (act === "tailor") { setWorkingJob({ title: x.role, company: x.company, location: x.location, type: x.type, url: x.url, description: x.description }); return openResumes("tailor"); }
+      if (act === "tailor") { setWorkingJob({ title: x.role, company: x.company, location: x.location, type: x.type, url: x.url, description: x.description }); S.ui.resumeId = x.resumeId || S.ui.resumeId; return openResumes("tailor"); }
       return act === "delete" ? deleteApp(x.id) : archiveApp(x.id, !x.archived);
     }
     if (b("#bulkArchive")) return setArchived(items.filter((t) => picked.has(t.id)), stage !== "archived");
@@ -4212,7 +4298,7 @@ function searchRowsHTML(s, keyField) {
       <label class="check" style="margin:0"><input type="checkbox" name="searchUse" value="${id}" ${on ? "checked" : ""}><b>${esc(p.label)}</b></label>
       ${h ? `<span class="badge warn" title="The app will try it again later">paused: ${esc(h.why)}</span>` : ""}
       <span class="grow"></span>
-      <button type="button" class="btn small ghost" data-smove="-1" aria-label="Try earlier">↑</button><button type="button" class="btn small ghost" data-smove="1" aria-label="Try later">↓</button></div>
+      <button type="button" class="btn sarrow" data-smove="-1" aria-label="Try earlier" title="Try earlier">${svg("M6 15l6-6 6 6")}</button><button type="button" class="btn sarrow" data-smove="1" aria-label="Try later" title="Try later">${svg("M6 9l6 6 6-6")}</button></div>
       ${p.keyed && p.keyField !== "rapidApiKey" ? keyField(p.keyField, `${p.label} key`, esc(p.note), p.help) : `<div class="hint">${esc(p.note)}${p.keyField === "rapidApiKey" ? ` <a href="${esc(p.help)}" target="_blank" rel="noopener">open the API page ↗</a>${s.rapidApiKeySet ? "" : " Add a RapidAPI key under Job search keys first."}` : ""}</div>`}</div>`;
   }).join("");
 }
@@ -4245,13 +4331,15 @@ function localAiHTML(pv, s, keyField) {
         <li>Back here: press <b>Ollama</b> below, and pick your model from the list.</li></ol></details>
     <div class="row" style="margin-bottom:8px"><span class="small muted">Quick fill:</span><button type="button" class="btn small" data-preset="http://localhost:11434/v1">Ollama</button><button type="button" class="btn small" data-preset="http://localhost:1234/v1">LM Studio</button><button type="button" class="btn small" data-preset="http://localhost:8080/v1">llama.cpp</button><button type="button" class="btn small" data-preset="http://localhost:1337/v1">Jan</button></div>
     <div class="field"><label>Server address</label><input type="text" name="localBaseUrl" value="${esc(s.localBaseUrl)}" placeholder="http://localhost:11434/v1"></div>
-    <div class="field"><label>Model</label><div class="row" style="flex-wrap:nowrap"><select name="localModel" style="max-width:320px"><option value="${esc(s.localModel)}">${esc(s.localModel || "No model chosen yet")}</option></select><button type="button" class="btn small" id="localTest">Refresh list</button></div><div class="hint">Lists the models installed on this computer. The one you pick is used for every AI button and is saved right away.</div><div id="localStatus" class="small" style="margin-top:6px" role="status"></div></div>
+    <div class="field model-field"><label>Model</label><div class="row" style="flex-wrap:nowrap"><select name="localModel" style="max-width:320px"><option value="${esc(s.localModel)}">${esc(s.localModel || "No model chosen yet")}</option></select><button type="button" class="btn" id="localTest">Refresh list</button></div><div class="hint">Lists the models installed on this computer. The one you pick is used for every AI button and is saved right away.</div><div id="localStatus" class="small" style="margin-top:6px" role="status"></div></div>
     ${keyField("localApiKey", "Key <span class='hint'>only if your server asks for one</span>", "")}
     <div class="notice warn small"><div class="grow"><b>What to expect.</b> Small local models are slower and less careful than the big cloud models. For evaluation and tailoring, use a 7B+ model (for example Llama 3.1 8B or Qwen 2.5 7B, or bigger). With <b>Ollama</b>, Career Copilot makes the model follow the exact answer format and sets the context size itself. With <b>LM Studio</b> and others, raise the model's <b>context length</b> to 16k or more.</div></div>
     <div class="notice info small"><div class="grow">Local models can't browse, so <b>Company check</b>, the <b>AI web search</b> job source and the <b>AI web hunt</b> use the search provider below, then your local model reads the results. They work with no key (DuckDuckGo).</div></div>
   </div>`;
 }
 
+const svg = (d) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const BOLT = svg("M13 2L4 14h6l-1 8 9-12h-6z"), REDO = svg("M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5");
 const SET_TABS = [["ai", "AI & data"], ["app", "App"], ["data", "Data & privacy"]];
 const SET_SUBS = [
   ["ai", "AI", "the model that evaluates, tailors and writes for you, plus how it searches the web.", ["AI"]],
@@ -4275,7 +4363,7 @@ view("settings", "Settings", async (main, params) => {
   <div data-pane="ai">
     <div class="seg-sub" role="tablist">${SET_SUBS.map(([id, label]) => `<button type="button" role="tab" data-setsub="${id}">${label}</button>`).join("")}</div>
     <p class="set-intro muted" id="setIntro"></p>
-    <div class="card api-panel"><div class="card-head"><h2>⚡ Connected APIs</h2><span class="spacer"></span><button type="button" class="btn small" id="apiCheck">↻ Re-check</button></div><div id="apiBox"><div class="muted small">Checking your services…</div></div></div>
+    <div class="card api-panel"><div class="card-head"><h2>${BOLT} Connected APIs</h2><span class="spacer"></span><button type="button" class="btn small" id="apiCheck">${REDO} Re-check</button></div><div id="apiBox"><div class="muted small">Checking your services…</div></div></div>
   </div>
   <form id="setForm" autocomplete="off">
     <div data-pane="app" class="stack">

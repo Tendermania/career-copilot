@@ -15,6 +15,7 @@ import { linkedinJob, linkedinCompany, isLinkedIn, isLinkedInCompany, ApifyError
 import { fallbackTiers, findPeople, revealEmail, ProspeoError } from "./lib/prospeo.js";
 import { searchJobs, verifyPosting, pruneClosed, assess, SOURCE_INFO, AGENCY_DIRECTORY } from "./lib/jobs.js";
 import { experienceYears } from "./lib/fit.js";
+import { enforceFormat } from "./lib/formatlock.js";
 import { parseUpload, resumeToDocx, coverLetterToDocx, resumeToText } from "./lib/files.js";
 import { analyzeLayout, reconcileLayout, resolveContactLinks, joinSharedLines, textLines } from "./lib/layout.js";
 import { buildEvidence, evidenceForPrompt, verifyEvaluation } from "./lib/evidence.js";
@@ -200,84 +201,6 @@ function friendly(e) {
   if (name === "APIConnectionError" || name === "APIConnectionTimeoutError") return { status: 504, error: "Couldn't reach Anthropic. Check your internet connection.", code: "NETWORK" };
   if (/Failed to parse structured output/.test(e.message)) return { status: 502, error: "Claude's answer didn't match the expected format. Try again.", code: "BAD_OUTPUT" };
   return { status: status >= 400 && status < 600 ? status : 500, error: e.message || String(e), code: e.code };
-}
-
-// ---------- Format lock for tailoring ----------
-
-const key = (s) => norm(s || "");
-
-/**
- * Keep the original resume's structure: section order and headings, every
- * item's title/organization/location/dates, contact details and format.
- * Returns the locked resume and a report of what had to be restored.
- */
-export function enforceFormat(original, tailored) {
-  const report = { restored: [], warnings: [] };
-  if (!original?.sections || !tailored?.sections) {
-    report.warnings.push("Original resume isn't structured, so the format lock couldn't be applied.");
-    return { resume: tailored, report };
-  }
-  const out = { ...tailored, contact: { ...tailored.contact }, format: { ...original.format } };
-
-  for (const f of ["name", "email", "phone", "location"]) {
-    if ((original.contact?.[f] || "") !== (tailored.contact?.[f] || "")) {
-      if (tailored.contact?.[f]) report.restored.push(`Contact ${f} changed from "${original.contact?.[f] || ""}" to "${tailored.contact[f]}"; kept the original.`);
-      out.contact[f] = original.contact?.[f] || "";
-    }
-  }
-  const tLinks = tailored.contact?.links || [];
-  const oLinks = original.contact?.links || [];
-  if (JSON.stringify(tLinks) !== JSON.stringify(oLinks)) {
-    report.restored.push("Contact links changed; kept the original links.");
-    out.contact.links = oLinks;
-  }
-  if (tailored.contact?.headline !== original.contact?.headline) report.warnings.push(`Headline changed: "${original.contact?.headline || ""}" → "${tailored.contact?.headline || ""}". Review it.`);
-
-  const pool = [...tailored.sections];
-  const take = (pred) => {
-    const i = pool.findIndex(pred);
-    return i === -1 ? null : pool.splice(i, 1)[0];
-  };
-  out.sections = original.sections.map((os, idx) => {
-    let ts = take((s) => key(s.heading) === key(os.heading)) || take((s) => s.kind === os.kind && tailored.sections.indexOf(s) === idx) || take((s) => s.kind === os.kind && os.kind !== "other");
-    if (!ts) {
-      report.warnings.push(`Section "${os.heading}" was missing from the tailored version; restored the original.`);
-      return structuredClone(os);
-    }
-    const s = { ...ts, heading: os.heading, kind: os.kind, ...(os.layout ? { layout: os.layout } : {}) };
-    if (ts.heading !== os.heading) report.restored.push(`Heading "${ts.heading}" renamed back to "${os.heading}".`);
-    const oi = os.items || [], ti = ts.items || [];
-    if (oi.length === ti.length) {
-      s.items = ti.map((it, i) => {
-        const o = oi[i];
-        const fixed = { ...it };
-        for (const f of ["title", "organization", "location", "dates"]) {
-          if ((it[f] || "") !== (o[f] || "")) {
-            report.restored.push(`${os.heading} #${i + 1}: ${f} "${it[f] || ""}" → "${o[f] || ""}" (original kept).`);
-            fixed[f] = o[f] || "";
-          }
-        }
-        return fixed;
-      });
-    } else {
-      report.warnings.push(`"${os.heading}" has ${ti.length} items instead of ${oi.length}. Titles/dates were matched by organization where possible; review this section.`);
-      s.items = ti.map((it) => {
-        const o = oi.find((x) => key(x.organization) && key(x.organization) === key(it.organization) && key(x.title) === key(it.title)) || oi.find((x) => key(x.organization) && key(x.organization) === key(it.organization));
-        if (!o) {
-          report.warnings.push(`"${it.title}${it.organization ? ` at ${it.organization}` : ""}" isn't in your original resume. Remove it unless it's real.`);
-          return it;
-        }
-        return { ...it, title: o.title, organization: o.organization, location: o.location, dates: o.dates };
-      });
-    }
-    for (let i = 0; i < Math.min(oi.length, s.items.length); i++) {
-      const d = (s.items[i].bullets || []).length - (oi[i].bullets || []).length;
-      if (Math.abs(d) > 1) report.warnings.push(`${os.heading} #${i + 1} went from ${(oi[i].bullets || []).length} to ${(s.items[i].bullets || []).length} bullets.`);
-    }
-    return s;
-  });
-  for (const extra of pool) report.warnings.push(`The AI added a new section "${extra.heading}". It was left out to keep your format; add it by hand if you want it.`);
-  return { resume: out, report };
 }
 
 // ---------- Job search profile ----------
@@ -734,8 +657,12 @@ route("POST", /^\/api\/ai\/(\w+)$/, async (req, m, body) => {
   const result = await fn(input);
   if (name === "tailor") {
     const original = input.resume?.structured;
-    const { resume, report } = enforceFormat(original, result.data.resume);
+    const { resume, report } = enforceFormat(original, result.data.resume, {
+      facts: [input.resume?.text, input.options?.answers, input.options?.notes].filter(Boolean).join("\n"),
+      keepLength: input.options?.keepLength !== false,
+    });
     result.data.resume = resume;
+    result.data.placeholdersToFill = [];
     result.formatReport = report;
     // Re-run the deterministic ATS check on before/after so the UI can show the change.
     const jobText = typeof input.job === "string" ? input.job : `${input.job.title || ""}\n${input.job.description || input.job.text || ""}`;
