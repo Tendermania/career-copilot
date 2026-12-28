@@ -70,7 +70,7 @@ select.focus-pill { width: auto; min-height: 30px; border: 0; font-weight: 600; 
 .sidebar a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
 .sidebar .nav-group { margin: 14px 10px 4px; font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); font-weight: 600; }
 .sidebar .badge { margin-left: auto; }
-main { padding: 26px clamp(16px, 3vw, 40px) 80px; max-width: 1180px; width: 100%; outline: none; }
+main { padding: 26px clamp(16px, 3vw, 40px) 80px; min-width: 0; width: 100%; outline: none; }
 .menu-btn { display: inline-flex; }
 .scrim { position: fixed; inset: 56px 0 0; background: rgba(0, 0, 0, .3); z-index: 19; }
 @media (max-width: 860px) {
