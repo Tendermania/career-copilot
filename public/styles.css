@@ -1071,3 +1071,6 @@ dialog .contacts-field { margin-top: 12px; }
 [data-export] .btn { padding-left: 10px; padding-right: 10px; }
 [data-export] > .grow { flex: 1 1 0; min-width: 0; }
 .card.solo { padding-bottom: 14px; }
+
+/* Cards that are only entry fields stay a comfortable width; everything else fills the window. */
+#liForm, .co-form, .card:has(> #tgForm), .card:has(> #mailForm) { max-width: 1100px; }
